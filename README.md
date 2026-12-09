@@ -8,7 +8,8 @@ ESP32 (10.10.44.212) ◀─ every 60 s ─ collector (PC on the office network) 
 |---|---|
 | [`collector/`](collector/README.md) | Python script on an office PC that copies new rows from the logger's CSVs into Postgres. Read-only towards the logger; never calls `/clear`. |
 | [`dashboard/`](dashboard/) | Flask web app on Render showing live status, per-day charts, a day timeline and the event log. Password-protected; read-only database connection. |
-| `render.yaml` | Render Blueprint for the dashboard (project `ESP32-EVENT-LOGGER`). |
+| [`mcp/`](mcp/README.md) | AI data connector (remote MCP server) so ChatGPT, Claude and Microsoft 365 Copilot can query the data read-only; each person signs in with Microsoft 365. |
+| `render.yaml` | Render Blueprint for the dashboard and the connector (project `ESP32-EVENT-LOGGER`). |
 
 ## Dashboard
 

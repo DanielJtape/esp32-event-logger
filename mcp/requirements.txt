@@ -1,0 +1,6 @@
+fastmcp>=4.2.7,<5
+uvicorn>=0.30
+psycopg[binary]>=3.2
+psycopg-pool>=3.2
+py-key-value-aio[postgresql]
+cryptography>=42

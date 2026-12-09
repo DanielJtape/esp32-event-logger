@@ -31,13 +31,32 @@ STATIC = Path(__file__).resolve().parent / "static"
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 
 app = Flask(__name__, static_folder=None)
-pool = ConnectionPool(
-    DATABASE_URL,
-    min_size=1,
-    max_size=4,
-    open=True,
-    kwargs={"options": "-c default_transaction_read_only=on", "row_factory": dict_row},
-)
+
+# One connection pool per worker process, created on first use inside that process.
+# Opening it at import time would let gunicorn's forked workers share the same SSL
+# connections, which corrupts them ("decryption failed or bad record mac").
+_pool, _pool_pid = None, None
+
+
+def get_pool():
+    global _pool, _pool_pid
+    if _pool is None or _pool_pid != os.getpid():
+        _pool_pid = os.getpid()
+        _pool = ConnectionPool(
+            DATABASE_URL,
+            min_size=1,
+            max_size=4,
+            timeout=15,
+            max_idle=300,
+            check=ConnectionPool.check_connection,  # drop connections the server has closed
+            open=True,
+            kwargs={
+                "options": "-c default_transaction_read_only=on",
+                "row_factory": dict_row,
+                "connect_timeout": 10,
+            },
+        )
+    return _pool
 
 
 # ---------------------------------------------------------------- login
@@ -68,7 +87,7 @@ def no_cache(resp):
 # ---------------------------------------------------------------- helpers
 
 def query(sql, params=None):
-    with pool.connection() as conn:
+    with get_pool().connection() as conn:
         return conn.execute(sql, params or {}).fetchall()
 
 

@@ -11,8 +11,11 @@ data, e.g. *"How many starts and how much run time did we have each day last wee
   time limit and at most 2,000 rows per answer.
 - **Audited.** Every tool call is written to the service log with the user's name and the SQL.
 
-**Server URL for every AI tool:** `https://<connector-host>/mcp`
-(the exact host is on the `esp32-data-mcp` service page in Render).
+**Server URL for every AI tool:** `https://esp32-data.jtape.com/mcp`
+
+The connector lives on the company domain (a CNAME to `esp32-data-mcp-8g9q.onrender.com`).
+Don't use the onrender.com address for sign-in: Chrome's Safe Browsing flags Microsoft
+sign-ins that return to a shared hosting domain as possible phishing.
 
 ## Tools the AI gets
 
@@ -33,7 +36,7 @@ Go to **https://entra.microsoft.com → Identity → Applications → App regist
 1. **Register**
    - Name: `ESP32 Data Connector`
    - Supported account types: **Accounts in this organizational directory only (Single tenant)**
-   - Redirect URI: platform **Web**, URI `https://<connector-host>/auth/callback`
+   - Redirect URI: platform **Web**, URI `https://esp32-data.jtape.com/auth/callback`
    - Click **Register**. From the **Overview** page copy the **Application (client) ID** and
      **Directory (tenant) ID**.
 2. **Client secret:** *Certificates & secrets → Client secrets → New client secret*
@@ -53,7 +56,7 @@ Go to **https://entra.microsoft.com → Identity → Applications → App regist
 7. **Give the values to the connector:** Render → `esp32-data-mcp` service → **Environment** →
    add `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` → **Save, rebuild and deploy**.
 
-Until step 7 is done, `https://<connector-host>/mcp` answers with a message listing what is
+Until step 7 is done, `https://esp32-data.jtape.com/mcp` answers with a message listing what is
 missing and the exact redirect URI to register.
 
 When the client secret expires, create a new one (step 2) and update `AZURE_CLIENT_SECRET`.
@@ -66,12 +69,12 @@ People do this once each; the first time they use it they are sent to the Micros
 sign-in page, then a consent page, and then back to their AI tool.
 
 ### Claude (claude.ai, Desktop, mobile)
-*Settings → Connectors → Add custom connector* → name `ESP32 data`, URL `https://<connector-host>/mcp`
+*Settings → Connectors → Add custom connector* → name `ESP32 data`, URL `https://esp32-data.jtape.com/mcp`
 → **Add** → **Connect**. On Team/Enterprise plans an owner adds it once under
 *Organization settings → Connectors* and members then just click **Connect**.
 
 ### ChatGPT
-Add a custom MCP server / connector with URL `https://<connector-host>/mcp` and
+Add a custom MCP server / connector with URL `https://esp32-data.jtape.com/mcp` and
 authentication **OAuth**. On Business/Enterprise workspaces an admin may need to allow
 custom connectors first. (OpenAI moves this setting around; see their current
 "Add custom MCP server" guide.)
@@ -82,7 +85,7 @@ One person builds an agent and shares it:
    with instructions such as *"Answer questions about the ESP32 machine logger. Call
    describe_data first, then use the other tools."*
 2. **Tools → Add a tool → New tool → Model Context Protocol**
-   - Server name `ESP32 data`, Server URL `https://<connector-host>/mcp`
+   - Server name `ESP32 data`, Server URL `https://esp32-data.jtape.com/mcp`
    - Authentication **OAuth 2.0** → type **Dynamic discovery** → **Create**
 3. Create the connection (sign in when asked) and **Add to agent**.
 4. **Publish** to *Microsoft 365 Copilot / Teams*, then share the agent with colleagues.

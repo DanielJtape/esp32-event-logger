@@ -51,6 +51,8 @@ projects:
                 generateValue: true
               - key: JWT_SIGNING_KEY
                 generateValue: true
+              - key: PUBLIC_BASE_URL       # custom domain on jtape.com (CNAME to the onrender.com host)
+                value: https://esp32-data.jtape.com
               - key: STORAGE_ENCRYPTION_KEY
                 generateValue: true
               - key: TIMEZONE

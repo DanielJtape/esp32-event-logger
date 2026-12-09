@@ -11,6 +11,7 @@ Every page and API call needs the login in DASHBOARD_USER / DASHBOARD_PASSWORD.
 The database connection is read-only.
 """
 import hmac
+import logging
 import os
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -25,6 +26,9 @@ USER = os.environ.get("DASHBOARD_USER", "jtape")
 PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")
 TIMEZONE = os.environ.get("TIMEZONE", "Europe/London")
 STATIC = Path(__file__).resolve().parent / "static"
+
+# Show the connection pool's warnings (e.g. why it can't reach the database) in Render's logs.
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 
 app = Flask(__name__, static_folder=None)
 pool = ConnectionPool(

@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32 Event Logger</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff;
+    --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+    --s1: #257de0; --s2: #f47230; --s1-wash: rgba(37,125,224,0.10);
+    --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+    --hover: rgba(11,11,11,0.04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919;
+      --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+      --s1: #338ced; --s2: #e76624; --s1-wash: rgba(51,140,237,0.14);
+      --hover: rgba(255,255,255,0.05);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1240px; margin: 0 auto; padding: 20px 20px 48px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between;
+           margin-bottom: 16px; }
+  h1 { font-size: 22px; margin: 0; font-weight: 600; }
+  .sub { color: var(--ink-2); font-size: 13px; }
+  .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+  .seg button { border: 0; background: none; color: var(--ink-2); font: inherit; padding: 5px 12px; border-radius: 6px; cursor: pointer; }
+  .seg button:hover { background: var(--hover); color: var(--ink); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .card h2 { font-size: 14px; font-weight: 600; margin: 0; }
+  .card .note { color: var(--ink-2); font-size: 12px; margin: 2px 0 8px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .tile .label { color: var(--ink-2); font-size: 13px; }
+  .tile .value { font-size: 26px; font-weight: 600; margin-top: 2px; }
+  .tile .detail { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; }
+  .badge svg { flex: none; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+  @media (max-width: 820px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 520px) { main { padding: 14px 10px 32px; } .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tile .value { font-size: 22px; } }
+  #tl { overflow-x: auto; }
+  .chart { position: relative; }
+  .chart svg, .timeline svg { display: block; overflow: visible; }
+  .legend { display: flex; gap: 16px; color: var(--ink-2); font-size: 12px; margin: 0 0 6px; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .key { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .key.dot { border-radius: 50%; }
+  .tick { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .rowlabel { fill: var(--ink-2); font-size: 12px; }
+  .val { fill: var(--ink); font-size: 11px; font-weight: 600; }
+  .tl-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .tl-nav { display: inline-flex; gap: 6px; align-items: center; }
+  .tl-nav button, .tl-nav input { font: inherit; color: var(--ink); background: var(--surface);
+     border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
+  .tl-nav button { cursor: pointer; }
+  .tl-nav button:hover { background: var(--hover); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--ink-2); font-weight: 500; border-bottom: 1px solid var(--grid); padding: 6px 8px; position: sticky; top: 0; background: var(--surface); }
+  td { border-bottom: 1px solid var(--grid); padding: 5px 8px; }
+  td.time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tablewrap { max-height: 420px; overflow: auto; }
+  #tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface); color: var(--ink);
+         border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+         box-shadow: 0 4px 16px rgba(0,0,0,0.12); display: none; max-width: 260px; }
+  #tip b { font-weight: 600; }
+  #tip .row { display: flex; align-items: center; gap: 6px; }
+  .empty { color: var(--ink-2); padding: 24px 0; text-align: center; }
+  .error { color: var(--critical); }
+  .hit { fill: transparent; cursor: default; }
+  .hit:hover { fill: var(--hover); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>ESP32 Event Logger</h1>
+      <div class="sub" id="sub">Loading…</div>
+    </div>
+    <div class="seg" role="group" aria-label="Date range" id="range">
+      <button data-days="1">Today</button>
+      <button data-days="7">7 days</button>
+      <button data-days="30">30 days</button>
+      <button data-days="90">90 days</button>
+    </div>
+  </header>
+
+  <section class="tiles" id="tiles"></section>
+
+  <section class="grid2">
+    <div class="card"><h2>Machine starts per day</h2><p class="note">STARTING events on the start/stop input</p><div class="chart" id="c-starts"></div></div>
+    <div class="card"><h2>Run time per day</h2><p class="note">Minutes from each STARTING to its STOPPING</p><div class="chart" id="c-run"></div></div>
+    <div class="card"><h2>DI4 stops per day</h2><p class="note">Coast-down result recorded at each stop</p><div class="chart" id="c-di4"></div></div>
+    <div class="card"><h2>ESP32 reboots per day</h2><p class="note">BOOT entries in the power log</p><div class="chart" id="c-boots"></div></div>
+  </section>
+
+  <section class="card timeline" style="margin-bottom:12px">
+    <div class="tl-head">
+      <div><h2>Day timeline</h2><p class="note" style="margin:2px 0 0">Power, runs, DI4 stops, reboots and counter pulses across one day. Hover a mark for details.</p></div>
+      <div class="tl-nav">
+        <button id="tl-prev" aria-label="Previous day">‹</button>
+        <input type="date" id="tl-date" aria-label="Day">
+        <button id="tl-next" aria-label="Next day">›</button>
+      </div>
+    </div>
+    <div class="legend" id="tl-legend"></div>
+    <div id="tl"></div>
+  </section>
+
+  <section class="card">
+    <h2>Event log</h2>
+    <p class="note" id="log-note">Most recent first</p>
+    <div class="tablewrap"><table><thead><tr><th>Time</th><th>Type</th><th>Event</th></tr></thead><tbody id="log"></tbody></table></div>
+  </section>
+</main>
+<div id="tip" role="tooltip"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const NS = 'http://www.w3.org/2000/svg';
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+let state = { days: Number(localStorage.getItem('days') || 7), date: null, overview: null, timeline: null };
+
+// ---------- formatting
+function parseLocal(s) { // naive "YYYY-MM-DDTHH:MM:SS" = ESP32 wall-clock time; keep it as-is
+  const [d, t = '00:00:00'] = s.split('T');
+  const [y, m, dd] = d.split('-').map(Number);
+  const [hh, mm, ss] = t.split(':').map(Number);
+  return new Date(y, m - 1, dd, hh, mm, Math.floor(ss || 0));
+}
+const pad = (n) => String(n).padStart(2, '0');
+const fmtDay = (s) => { const d = parseLocal(s); return `${d.getDate()} ${MONTHS[d.getMonth()]}`; };
+const fmtTime = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+const fmtDateTime = (s) => { const d = parseLocal(s); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${fmtTime(d)}`; };
+function fmtDur(sec) {
+  if (sec == null) return '–';
+  sec = Math.round(sec);
+  if (sec < 60) return `${sec} s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)} min ${sec % 60} s`;
+  return `${Math.floor(sec / 3600)} h ${Math.round((sec % 3600) / 60)} min`;
+}
+const fmtNum = (n) => n.toLocaleString('en-GB', { maximumFractionDigits: 1 });
+function ago(iso) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 90) return `${Math.max(0, Math.round(s))} s ago`;
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 172800) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+// ---------- tooltip
+const tip = $('#tip');
+function showTip(e, html) {
+  tip.innerHTML = html; tip.style.display = 'block';
+  const r = tip.getBoundingClientRect();
+  let x = e.clientX + 14, y = e.clientY + 14;
+  if (x + r.width > innerWidth - 8) x = e.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 8) y = e.clientY - r.height - 14;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+}
+const hideTip = () => { tip.style.display = 'none'; };
+function hover(el, html) {
+  el.addEventListener('mousemove', (e) => showTip(e, typeof html === 'function' ? html() : html));
+  el.addEventListener('mouseleave', hideTip);
+}
+
+// ---------- svg helpers
+function svg(tag, attrs = {}, parent) {
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (parent) parent.appendChild(el);
+  return el;
+}
+function text(parent, x, y, str, cls, anchor = 'start') {
+  const t = svg('text', { x, y, class: cls, 'text-anchor': anchor }, parent);
+  t.textContent = str; return t;
+}
+function niceScale(v, integer) { // 4 or fewer clean steps; whole-number steps for counts
+  if (v <= 0) return { top: integer ? 4 : 1, step: integer ? 1 : 0.25 };
+  const raw = v / 4, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  let step = [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw);
+  if (integer) step = Math.max(1, Math.ceil(step));
+  return { top: Math.ceil(v / step) * step, step };
+}
+function topRounded(x, y, w, h, r) { // 4px rounded data-end, square at the baseline
+  r = Math.min(r, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+const swatch = (color, dot) => `<span class="key${dot ? ' dot' : ''}" style="background:${color}"></span>`;
+
+// ---------- column chart (single or stacked)
+function columnChart(el, rows, series, opts = {}) {
+  el.innerHTML = '';
+  if (series.length > 1) {
+    const lg = document.createElement('div'); lg.className = 'legend';
+    lg.innerHTML = series.map((s) => `<span>${swatch(css(s.color))}${esc(s.label)}</span>`).join('');
+    el.appendChild(lg);
+  }
+  const W = Math.max(260, el.clientWidth), H = 190, m = { l: 38, r: 8, t: 16, b: 26 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': opts.aria || '' }, el);
+  const val = (r, s) => (s.get ? s.get(r) : r[s.key]) || 0;
+  const totals = rows.map((r) => series.reduce((a, s) => a + val(r, s), 0));
+  const { top, step } = niceScale(Math.max(...totals, 0), !opts.fmt);
+  const y = (v) => m.t + ph - (v / top) * ph;
+
+  for (let v = 0; v <= top + 1e-9; v += step) {
+    const yy = y(v), i = v;
+    svg('line', { x1: m.l, x2: W - m.r, y1: yy, y2: yy, stroke: i ? css('--grid') : css('--axis'), 'stroke-width': 1 }, root);
+    text(root, m.l - 6, yy + 4, Number.isInteger(v) ? fmtNum(v) : v.toFixed(1), 'tick', 'end');
+  }
+  const band = pw / rows.length, bw = Math.max(2, Math.min(24, band * 0.7));
+  const every = Math.ceil(46 / band);
+  const maxI = totals.indexOf(Math.max(...totals));
+
+  rows.forEach((r, i) => {
+    const cx = m.l + band * i + band / 2;
+    let base = 0;
+    const segs = series.map((s) => ({ s, v: val(r, s) })).filter((d) => d.v > 0);
+    segs.forEach((d, j) => {
+      const y0 = y(base), y1 = y(base + d.v);
+      const gap = j > 0 ? 2 : 0; // 2px surface gap between stacked segments
+      const h = Math.max(0, y0 - y1 - gap);
+      const isTop = j === segs.length - 1;
+      if (h > 0) svg('path', { d: isTop ? topRounded(cx - bw / 2, y1, bw, h, 4) : `M${cx - bw / 2},${y1}h${bw}v${h}h${-bw}Z`, fill: css(d.s.color) }, root);
+      base += d.v;
+    });
+    if (i % every === 0 || rows.length <= 8) text(root, cx, H - 8, fmtDay(r.day), 'tick', 'middle');
+    if (i === maxI && totals[i] > 0) text(root, cx, y(totals[i]) - 5, opts.fmt ? opts.fmt(totals[i]) : fmtNum(totals[i]), 'val', 'middle');
+    const hit = svg('rect', { x: m.l + band * i, y: m.t, width: band, height: ph, class: 'hit' }, root);
+    hover(hit, () => `<b>${fmtDay(r.day)}</b>` + series.map((s) =>
+      `<div class="row">${series.length > 1 ? swatch(css(s.color)) : ''}${esc(s.label)}: <b>${opts.fmt ? opts.fmt(val(r, s)) : fmtNum(val(r, s))}</b></div>`).join(''));
+  });
+  if (!totals.some((t) => t > 0)) text(root, m.l + pw / 2, m.t + ph / 2, 'No activity in this period', 'tick', 'middle');
+}
+
+// ---------- tiles
+const ICON = {
+  good: '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="7" fill="var(--good)"/><path d="M4 7.2l2 2 4-4.4" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  critical: '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="7" fill="var(--critical)"/><path d="M4.5 4.5l5 5M9.5 4.5l-5 5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  warning: '<svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 1l6.5 12h-13z" fill="var(--warning)"/><path d="M7 5.5v3.2" stroke="#0b0b0b" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="10.7" r=".9" fill="#0b0b0b"/></svg>',
+};
+const badge = (kind, label) => `<span class="badge">${ICON[kind]}${esc(label)}</span>`;
+
+function renderTiles(o) {
+  const st = o.status, d = o.daily;
+  const sum = (k) => d.reduce((a, r) => a + (r[k] || 0), 0);
+  const period = o.days === 1 ? 'today' : `last ${o.days} days`;
+  let logger, loggerDetail;
+  if (!st) { logger = badge('warning', 'No data yet'); loggerDetail = 'The collector has not reported'; }
+  else {
+    const age = (Date.now() - new Date(st.polled_at).getTime()) / 1000;
+    if (age > 300) { logger = badge('critical', 'Collector silent'); loggerDetail = `Last report ${ago(st.polled_at)}`; }
+    else if (!st.reachable) { logger = badge('critical', 'Logger offline'); loggerDetail = st.last_seen_ok ? `Last reached ${ago(st.last_seen_ok)}` : 'Never reached'; }
+    else { logger = badge('good', 'Online'); loggerDetail = `Checked ${ago(st.polled_at)} · ${st.polls_last_hour} checks in the last hour`; }
+  }
+  const power = !st || st.power_on == null ? '–' : st.power_on ? 'ON' : 'OFF';
+  const runSec = sum('run_seconds'), starts = sum('starts');
+  const tiles = [
+    ['Logger', logger, loggerDetail],
+    ['Machine power', power, st ? `As of ${ago(st.polled_at)}` : ''],
+    ['Machine starts', fmtNum(starts), period],
+    ['Run time', fmtDur(runSec), starts ? `Average run ${fmtDur(runSec / starts)}` : period],
+    ['DI4 stops', fmtNum(sum('di4_complete') + sum('di4_interrupted')), `${fmtNum(sum('di4_complete'))} complete · ${fmtNum(sum('di4_interrupted'))} interrupted`],
+    ['ESP32 reboots', fmtNum(sum('reboots')), period],
+  ];
+  $('#tiles').innerHTML = tiles.map(([l, v, dt]) =>
+    `<div class="card tile"><div class="label">${l}</div><div class="value">${v}</div><div class="detail">${esc(dt)}</div></div>`).join('');
+}
+
+// ---------- timeline
+function renderTimeline(t) {
+  const el = $('#tl'); el.innerHTML = '';
+  const s1 = css('--s1'), s2 = css('--s2');
+  $('#tl-legend').innerHTML =
+    `<span>${swatch(s1)}Power on / machine running</span><span>${swatch(s1, true)}DI4 complete</span><span>${swatch(s2, true)}DI4 interrupted</span>`;
+  const W = Math.max(640, el.clientWidth), m = { l: 118, r: 16, t: 8, b: 24 }, rowH = 34;
+  const rows = ['Power', 'Machine running', 'DI4 stops', 'ESP32 reboots', 'Counter (DI3)'];
+  const H = m.t + rows.length * rowH + m.b, pw = W - m.l - m.r;
+  const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `Timeline for ${t.date}` }, el);
+  const dayStart = parseLocal(t.date + 'T00:00:00').getTime(), dayMs = 86400000;
+  const x = (s) => m.l + Math.max(0, Math.min(1, (parseLocal(s).getTime() - dayStart) / dayMs)) * pw;
+  const rowY = (i) => m.t + i * rowH;
+
+  for (let h = 0; h <= 24; h += 3) {
+    const xx = m.l + (h / 24) * pw;
+    svg('line', { x1: xx, x2: xx, y1: m.t, y2: H - m.b, stroke: css('--grid'), 'stroke-width': 1 }, root);
+    text(root, xx, H - 8, `${pad(h % 24 === 0 && h ? 24 : h)}:00`, 'tick', 'middle');
+  }
+  rows.forEach((r, i) => {
+    text(root, 0, rowY(i) + rowH / 2 + 4, r, 'rowlabel');
+    svg('line', { x1: m.l, x2: W - m.r, y1: rowY(i) + rowH / 2, y2: rowY(i) + rowH / 2, stroke: css('--grid'), 'stroke-width': 1 }, root);
+  });
+  const now = new Date(), today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  if (t.date === today) {
+    const nx = m.l + ((now - dayStart) / dayMs) * pw;
+    svg('line', { x1: nx, x2: nx, y1: m.t, y2: H - m.b, stroke: css('--ink-2'), 'stroke-width': 1 }, root);
+  }
+
+  // Power: ON = series bar, OFF = baseline only
+  t.power.forEach((p) => {
+    const x0 = x(p.from_local), x1 = x(p.to_local), cy = rowY(0) + rowH / 2;
+    if (p.state === 'ON' && x1 > x0) svg('rect', { x: x0, y: cy - 5, width: Math.max(1, x1 - x0), height: 10, rx: 3, fill: s1 }, root);
+    const hit = svg('rect', { x: x0, y: rowY(0) + 4, width: Math.max(6, x1 - x0), height: rowH - 8, class: 'hit' }, root);
+    hover(hit, `<b>Power ${p.state || '?'}</b>${p.at_boot ? ' (at boot)' : ''}<br>${fmtDateTime(p.from_local)} → ${p.ongoing ? 'now' : fmtDateTime(p.to_local)}`);
+  });
+  // Runs
+  t.runs.forEach((r) => {
+    const x0 = x(r.started_local), x1 = r.stopped_local ? x(r.stopped_local) : x0, cy = rowY(1) + rowH / 2;
+    const w = Math.max(2, x1 - x0);
+    svg('rect', { x: x0, y: cy - 8, width: w, height: 16, rx: Math.min(3, w / 2), fill: s1 }, root);
+    const hit = svg('rect', { x: x0 - 4, y: rowY(1) + 2, width: w + 8, height: rowH - 4, class: 'hit' }, root);
+    hover(hit, `<b>Run</b><br>Started ${fmtDateTime(r.started_local)}<br>` +
+      (r.ended_by === 'STOPPING' ? `Stopped ${fmtDateTime(r.stopped_local)}<br>Length <b>${fmtDur(r.run_seconds)}</b>`
+       : r.ended_by ? `No STOPPING: next event was ${esc(r.ended_by)}` : 'Still running'));
+  });
+  // DI4 stops
+  t.di4.forEach((d) => {
+    const cx = x(d.local_time), cy = rowY(2) + rowH / 2, ok = d.coast_status === 'COMPLETE';
+    const c = svg('circle', { cx, cy, r: 4.5, fill: ok ? s1 : s2, stroke: css('--surface'), 'stroke-width': 2 }, root);
+    const hit = svg('circle', { cx, cy, r: 10, class: 'hit' }, root);
+    hover(hit, `<b>DI4 stop · ${esc(d.coast_status || '?')}</b><br>${fmtDateTime(d.local_time)}<br>Run pulses ${d.run_pulses ?? '–'}<br>Coast-down pulses ${d.coast_down_pulses ?? '–'}`);
+  });
+  // Reboots
+  t.boots.forEach((b) => {
+    const cx = x(b.local_time), cy = rowY(3) + rowH / 2;
+    svg('path', { d: `M${cx},${cy - 6}L${cx + 6},${cy + 5}H${cx - 6}Z`, fill: css('--ink-2'), stroke: css('--surface'), 'stroke-width': 1.5 }, root);
+    const hit = svg('circle', { cx, cy, r: 10, class: 'hit' }, root);
+    hover(hit, `<b>${esc(b.event)}</b><br>${fmtDateTime(b.local_time)}`);
+  });
+  // Counter pulses
+  t.counter.forEach((c) => {
+    const cx = x(c.local_time), cy = rowY(4) + rowH / 2;
+    svg('line', { x1: cx, x2: cx, y1: cy - 7, y2: cy + 7, stroke: css('--ink'), 'stroke-width': 2, 'stroke-linecap': 'round' }, root);
+    const hit = svg('rect', { x: cx - 5, y: cy - 10, width: 10, height: 20, class: 'hit' }, root);
+    hover(hit, `<b>Counter pulse</b><br>${fmtDateTime(c.local_time)}`);
+  });
+  if (!t.power.length && !t.runs.length && !t.di4.length && !t.boots.length && !t.counter.length)
+    text(root, m.l + pw / 2, m.t + (rows.length * rowH) / 2, 'Nothing logged on this day', 'tick', 'middle');
+}
+
+// ---------- event log
+const TYPE = { machine: 'Machine', power: 'Power', counter: 'Counter (DI3)', di4: 'DI4 stop' };
+function renderLog(o) {
+  $('#log').innerHTML = o.recent.length
+    ? o.recent.map((r) => `<tr><td class="time">${fmtDateTime(r.local_time)}</td><td>${TYPE[r.source] || esc(r.source)}</td><td>${esc(r.detail)}</td></tr>`).join('')
+    : '<tr><td colspan="3" class="empty">No events in this period</td></tr>';
+  $('#log-note').textContent = `Most recent first · ${o.recent.length === 200 ? 'latest 200 events' : o.recent.length + ' events'} ${o.days === 1 ? 'today' : 'in the last ' + o.days + ' days'}`;
+}
+
+// ---------- data
+async function getJSON(url) {
+  const r = await fetch(url, { cache: 'no-store' });
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+  return r.json();
+}
+function renderOverview() {
+  const o = state.overview; if (!o) return;
+  $('#sub').textContent = `${o.device || 'No device yet'} · times are the logger's local time (${o.timezone}) · updated ${fmtTime(new Date())}`;
+  renderTiles(o);
+  columnChart($('#c-starts'), o.daily, [{ key: 'starts', label: 'Starts', color: '--s1' }], { aria: 'Machine starts per day' });
+  columnChart($('#c-run'), o.daily, [{ label: 'Run time', color: '--s1', get: (r) => r.run_seconds / 60 }],
+    { aria: 'Run minutes per day', fmt: (v) => `${fmtNum(v)} min` });
+  columnChart($('#c-di4'), o.daily, [
+    { key: 'di4_complete', label: 'Complete', color: '--s1' },
+    { key: 'di4_interrupted', label: 'Interrupted', color: '--s2' }], { aria: 'DI4 stops per day' });
+  columnChart($('#c-boots'), o.daily, [{ key: 'reboots', label: 'Reboots', color: '--s1' }], { aria: 'ESP32 reboots per day' });
+  renderLog(o);
+}
+async function loadOverview() {
+  try {
+    state.overview = await getJSON(`/api/overview?days=${state.days}`);
+    if (!state.date) { state.date = state.overview.today; $('#tl-date').value = state.date; }
+    renderOverview();
+  } catch (e) { $('#sub').innerHTML = `<span class="error">Could not load data: ${esc(e.message)}</span>`; }
+}
+async function loadTimeline() {
+  try {
+    state.timeline = await getJSON(`/api/timeline?date=${state.date}`);
+    renderTimeline(state.timeline);
+  } catch (e) { $('#tl').innerHTML = `<div class="empty error">Could not load timeline: ${esc(e.message)}</div>`; }
+}
+function setRange(days, load = true) {
+  state.days = days; localStorage.setItem('days', days);
+  document.querySelectorAll('#range button').forEach((b) => b.setAttribute('aria-pressed', Number(b.dataset.days) === days));
+  if (load) loadOverview();
+}
+function shiftDay(n) {
+  const d = parseLocal(state.date + 'T12:00:00'); d.setDate(d.getDate() + n);
+  state.date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  $('#tl-date').value = state.date; loadTimeline();
+}
+
+document.querySelectorAll('#range button').forEach((b) => b.addEventListener('click', () => setRange(Number(b.dataset.days))));
+$('#tl-prev').onclick = () => shiftDay(-1);
+$('#tl-next').onclick = () => shiftDay(1);
+$('#tl-date').onchange = (e) => { if (e.target.value) { state.date = e.target.value; loadTimeline(); } };
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { renderOverview(); if (state.timeline) renderTimeline(state.timeline); }, 150); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { renderOverview(); if (state.timeline) renderTimeline(state.timeline); });
+
+(async () => {
+  setRange([1, 7, 30, 90].includes(state.days) ? state.days : 7, false);
+  await loadOverview();
+  await loadTimeline();
+  setInterval(async () => { await loadOverview(); await loadTimeline(); }, 60000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+# Render Blueprint: creates the "ESP32-EVENT-LOGGER" project with the dashboard web service.
+# The database (esp32-event-logger-db) already exists and is referenced by name, not managed here.
+projects:
+  - name: ESP32-EVENT-LOGGER
+    environments:
+      - name: production
+        services:
+          - type: web
+            name: esp32-event-dashboard
+            runtime: python
+            region: frankfurt          # same region as the database, so it connects privately
+            plan: starter
+            rootDir: dashboard
+            buildCommand: pip install -r requirements.txt
+            startCommand: gunicorn --workers 2 --bind 0.0.0.0:$PORT app:app
+            healthCheckPath: /healthz
+            autoDeployTrigger: commit
+            envVars:
+              - key: DATABASE_URL
+                fromDatabase:
+                  name: esp32-event-logger-db
+                  property: connectionString
+              - key: DASHBOARD_USER
+                value: jtape
+              - key: DASHBOARD_PASSWORD
+                generateValue: true    # random password; read it on the service's Environment page
+              - key: TIMEZONE
+                value: Europe/London
+              - key: PYTHON_VERSION
+                value: 3.12.8

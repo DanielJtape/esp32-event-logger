@@ -1,0 +1,218 @@
+"""
+ESP32 Event Logger dashboard.
+
+A small read-only web app over the collector's Postgres database:
+  /              the dashboard page (static/index.html)
+  /api/overview  status tiles, per-day series and recent events for a date range
+  /api/timeline  one day's power periods, machine runs, reboots and DI4 stops
+  /healthz       health check for Render (no login)
+
+Every page and API call needs the login in DASHBOARD_USER / DASHBOARD_PASSWORD.
+The database connection is read-only.
+"""
+import hmac
+import os
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+from flask import Flask, Response, jsonify, request, send_from_directory
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+
+DATABASE_URL = os.environ["DATABASE_URL"]
+USER = os.environ.get("DASHBOARD_USER", "jtape")
+PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")
+TIMEZONE = os.environ.get("TIMEZONE", "Europe/London")
+STATIC = Path(__file__).resolve().parent / "static"
+
+app = Flask(__name__, static_folder=None)
+pool = ConnectionPool(
+    DATABASE_URL,
+    min_size=1,
+    max_size=4,
+    open=True,
+    kwargs={"options": "-c default_transaction_read_only=on", "row_factory": dict_row},
+)
+
+
+# ---------------------------------------------------------------- login
+
+@app.before_request
+def require_login():
+    if request.path == "/healthz":
+        return None
+    if not PASSWORD:
+        return Response("DASHBOARD_PASSWORD is not set on the server.", 503)
+    auth = request.authorization
+    if (auth and auth.type == "basic"
+            and hmac.compare_digest(auth.username or "", USER)
+            and hmac.compare_digest(auth.password or "", PASSWORD)):
+        return None
+    return Response("Login required.", 401,
+                    {"WWW-Authenticate": 'Basic realm="ESP32 dashboard", charset="UTF-8"'})
+
+
+@app.after_request
+def no_cache(resp):
+    if request.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+# ---------------------------------------------------------------- helpers
+
+def query(sql, params=None):
+    with pool.connection() as conn:
+        return conn.execute(sql, params or {}).fetchall()
+
+
+def jsonable(v):
+    if isinstance(v, (date, datetime)):
+        return v.isoformat()
+    if isinstance(v, Decimal):
+        return float(v)
+    return v
+
+
+def clean(rows):
+    return [{k: jsonable(v) for k, v in r.items()} for r in rows]
+
+
+def local_today():
+    return query("SELECT (now() AT TIME ZONE %(tz)s)::date AS d", {"tz": TIMEZONE})[0]["d"]
+
+
+def pick_device():
+    devices = [r["device"] for r in query(
+        "SELECT DISTINCT device FROM device_status UNION SELECT DISTINCT device FROM events ORDER BY 1")]
+    wanted = request.args.get("device")
+    return (wanted if wanted in devices else (devices[0] if devices else None)), devices
+
+
+# ---------------------------------------------------------------- routes
+
+@app.get("/healthz")
+def healthz():
+    query("SELECT 1")
+    return "ok"
+
+
+@app.get("/")
+def index():
+    return send_from_directory(STATIC, "index.html")
+
+
+@app.get("/api/overview")
+def overview():
+    days = max(1, min(int(request.args.get("days", 7)), 366))
+    device, devices = pick_device()
+    today = local_today()
+    start = today - timedelta(days=days - 1)
+    p = {"dev": device, "start": start, "end": today, "tz": TIMEZONE}
+
+    status = query("""
+        SELECT polled_at, reachable, power_on, di4_total, error, last_seen_ok,
+               (SELECT count(*) FROM device_status s
+                 WHERE s.device = %(dev)s AND s.polled_at > now() - interval '1 hour') AS polls_last_hour,
+               (SELECT count(*) FROM device_status s
+                 WHERE s.device = %(dev)s AND s.polled_at > now() - interval '1 hour'
+                   AND NOT s.reachable) AS failed_last_hour
+        FROM latest_status WHERE device = %(dev)s""", p)
+
+    daily = query("""
+        WITH d AS (SELECT generate_series(%(start)s::date, %(end)s::date, interval '1 day')::date AS day)
+        SELECT d.day,
+               coalesce(r.starts, 0)       AS starts,
+               coalesce(r.run_seconds, 0)  AS run_seconds,
+               coalesce(e.counter, 0)      AS counter_pulses,
+               coalesce(e.reboots, 0)      AS reboots,
+               coalesce(s.complete, 0)     AS di4_complete,
+               coalesce(s.interrupted, 0)  AS di4_interrupted
+        FROM d
+        LEFT JOIN (SELECT run_date AS day, count(*) AS starts,
+                          coalesce(sum(run_seconds), 0) AS run_seconds
+                     FROM machine_runs
+                    WHERE device = %(dev)s AND run_date BETWEEN %(start)s AND %(end)s
+                    GROUP BY 1) r USING (day)
+        LEFT JOIN (SELECT local_time::date AS day,
+                          count(*) FILTER (WHERE source = 'counter') AS counter,
+                          count(*) FILTER (WHERE source = 'power' AND event LIKE 'BOOT%%') AS reboots
+                     FROM events
+                    WHERE device = %(dev)s AND local_time >= %(start)s
+                      AND local_time < %(end)s::date + 1
+                    GROUP BY 1) e USING (day)
+        LEFT JOIN (SELECT local_time::date AS day,
+                          count(*) FILTER (WHERE coast_status = 'COMPLETE')    AS complete,
+                          count(*) FILTER (WHERE coast_status = 'INTERRUPTED') AS interrupted
+                     FROM di4_stops
+                    WHERE device = %(dev)s AND local_time >= %(start)s
+                      AND local_time < %(end)s::date + 1
+                    GROUP BY 1) s USING (day)
+        ORDER BY d.day""", p)
+
+    recent = query("""
+        SELECT * FROM (
+            SELECT local_time, source, event AS detail, id FROM events
+             WHERE device = %(dev)s AND local_time >= %(start)s
+            UNION ALL
+            SELECT local_time, 'di4',
+                   coast_status || ' · run ' || coalesce(run_pulses::text, '–')
+                   || ' · coast ' || coalesce(coast_down_pulses::text, '–'), id
+              FROM di4_stops
+             WHERE device = %(dev)s AND local_time >= %(start)s
+        ) x ORDER BY local_time DESC, id DESC LIMIT 200""", p)
+
+    return jsonify({
+        "device": device, "devices": devices, "timezone": TIMEZONE,
+        "today": today.isoformat(), "start": start.isoformat(), "days": days,
+        "status": clean(status)[0] if status else None,
+        "daily": clean(daily),
+        "recent": clean(recent),
+    })
+
+
+@app.get("/api/timeline")
+def timeline():
+    device, _ = pick_device()
+    try:
+        day = date.fromisoformat(request.args.get("date", ""))
+    except ValueError:
+        day = local_today()
+    p = {"dev": device, "day": day, "tz": TIMEZONE}
+
+    power = query("""
+        SELECT from_local, coalesce(to_local, now() AT TIME ZONE %(tz)s) AS to_local,
+               to_local IS NULL AS ongoing, state, at_boot
+          FROM power_periods
+         WHERE device = %(dev)s AND from_local < %(day)s::date + 1
+           AND coalesce(to_local, now() AT TIME ZONE %(tz)s) > %(day)s::date
+         ORDER BY from_local""", p)
+    runs = query("""
+        SELECT started_local, stopped_local, ended_by, run_seconds
+          FROM machine_runs
+         WHERE device = %(dev)s AND started_local < %(day)s::date + 1
+           AND coalesce(stopped_local, now() AT TIME ZONE %(tz)s) >= %(day)s::date
+         ORDER BY started_local""", p)
+    boots = query("""
+        SELECT local_time, event FROM events
+         WHERE device = %(dev)s AND source = 'power' AND event LIKE 'BOOT%%'
+           AND local_time::date = %(day)s ORDER BY local_time""", p)
+    di4 = query("""
+        SELECT local_time, run_pulses, coast_down_pulses, coast_status FROM di4_stops
+         WHERE device = %(dev)s AND local_time::date = %(day)s ORDER BY local_time""", p)
+    counter = query("""
+        SELECT local_time FROM events
+         WHERE device = %(dev)s AND source = 'counter' AND local_time::date = %(day)s
+         ORDER BY local_time""", p)
+
+    return jsonify({
+        "device": device, "date": day.isoformat(),
+        "power": clean(power), "runs": clean(runs), "boots": clean(boots),
+        "di4": clean(di4), "counter": clean(counter),
+    })
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8000)), debug=False)

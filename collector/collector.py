@@ -8,8 +8,10 @@ It only ever READS from the logger: it never requests /clear.
 How it polls (the full CSVs cost the ESP32 about 1.5 s per round, so they are not
 fetched every few seconds):
   * every STATUS_SECONDS (default 3): fetch only the small home page (~150 ms);
-  * when the home page shows a change (machine power, latest DI4 stop, DI4 count),
-    fetch the CSVs straight away -> stops and power changes arrive within seconds;
+  * when the home page shows a change (machine power, latest DI4 stop result), fetch
+    the CSVs straight away -> stops and power changes arrive within seconds. The DI4
+    count is a running pulse counter that changes constantly while the machine turns,
+    so it is recorded but never treated as a change;
   * every SWEEP_SECONDS (default 30) fetch the CSVs anyway, to pick up what the home
     page doesn't show (machine starts, counter pulses);
   * a status row is stored when anything changes, and at least every
@@ -219,7 +221,7 @@ class Poller:
 
     def __init__(self, cfg):
         self.cfg = cfg
-        self.home = None          # (power_on, di4_total, latest_stop_text) last seen
+        self.home = None          # (power_on, latest_stop_text) last seen; not the pulse counter
         self.last_sweep = None    # monotonic time of the last full sweep
         self.last_status = None   # (reachable, power_on, di4_total, error) last stored
         self.last_status_at = None
@@ -236,7 +238,8 @@ class Poller:
             errors.append(f"home: {e}")
 
         if reachable:
-            changed = self.home is not None and home != self.home
+            signature = (home[0], home[2])  # power + latest stop; di4_total changes constantly
+            changed = self.home is not None and signature != self.home
             due = self.last_sweep is None or now - self.last_sweep >= cfg["SWEEP_SECONDS"]
             if changed or due or force_sweep:
                 if changed:
@@ -244,11 +247,11 @@ class Poller:
                 new_rows, sweep_errors = sweep(cfg, conn)
                 errors += sweep_errors
                 self.last_sweep = now
-            self.home = home
+            self.home = signature
 
         power_on, di4_total = (home[0], home[1]) if home else (None, None)
         error = "; ".join(errors) or None
-        status = (reachable, power_on, di4_total, error)
+        status = (reachable, power_on, error)  # di4_total is stored but doesn't trigger a row
         if (status != self.last_status or new_rows or self.last_status_at is None
                 or now - self.last_status_at >= cfg["HEARTBEAT_SECONDS"]):
             conn.execute(

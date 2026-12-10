@@ -108,8 +108,10 @@ def local_today():
 
 
 def pick_device():
+    # device_status gets a row at least once a minute from every running collector.
     devices = [r["device"] for r in query(
-        "SELECT DISTINCT device FROM device_status UNION SELECT DISTINCT device FROM events ORDER BY 1")]
+        "SELECT DISTINCT device FROM device_status WHERE polled_at > now() - interval '30 days' ORDER BY 1")
+    ] or [r["device"] for r in query("SELECT DISTINCT device FROM events ORDER BY 1")]
     wanted = request.args.get("device")
     return (wanted if wanted in devices else (devices[0] if devices else None)), devices
 
@@ -203,6 +205,42 @@ def overview():
         "machine": clean(machine)[0] if machine else None,
         "daily": clean(daily),
         "recent": clean(recent),
+    })
+
+
+@app.get("/api/live")
+def live():
+    """Small and cheap, polled every few seconds: logger status and whether the machine is turning."""
+    device, _ = pick_device()
+    p = {"dev": device}
+    # to_jsonb(s) so this works whether or not the collector has added newer columns (e.g. moving).
+    latest = query("""
+        SELECT to_jsonb(s) AS j FROM device_status s
+         WHERE device = %(dev)s ORDER BY polled_at DESC LIMIT 1""", p)
+    status = latest[0]["j"] if latest else None
+    moving_since = None
+    if status:
+        ok = query("""SELECT polled_at FROM device_status WHERE device = %(dev)s AND reachable
+                       ORDER BY polled_at DESC LIMIT 1""", p)
+        status["last_seen_ok"] = ok[0]["polled_at"] if ok else None
+        if status.get("moving") is not None:
+            # When the current moving / not-moving spell began.
+            p["m"] = status["moving"]
+            moving_since = query("""
+                SELECT min(polled_at) AS since FROM device_status
+                 WHERE device = %(dev)s AND polled_at > coalesce(
+                       (SELECT max(polled_at) FROM device_status
+                         WHERE device = %(dev)s AND moving IS DISTINCT FROM %(m)s), '-infinity')""",
+                p)[0]["since"]
+    machine = query("""
+        SELECT event, local_time AS since_local, extract(epoch FROM now() - event_time) AS seconds
+          FROM events WHERE device = %(dev)s AND source = 'machine'
+         ORDER BY event_time DESC, id DESC LIMIT 1""", p)
+    return jsonify({
+        "device": device,
+        "status": {k: jsonable(v) for k, v in status.items()} if status else None,
+        "moving_since": jsonable(moving_since),
+        "machine": clean(machine)[0] if machine else None,
     })
 
 

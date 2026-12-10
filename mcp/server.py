@@ -75,6 +75,7 @@ COMMENTS = {
     "device_status.power_on": "Machine power as shown on the logger's home page at that poll.",
     "device_status.di4_total": "The logger's running DI4 test count.",
     "device_status.new_rows": "How many new log rows were copied at that moment.",
+    "device_status.moving": "True when the DI4 pulse counter rose since the collector's previous 3-second check, i.e. the machine was turning. The best real-time running signal (STARTING events can arrive up to 30 s late).",
     "machine_runs": "Each machine run: a STARTING paired with the next machine event. run_seconds is set when that next event is STOPPING; ended_by is NULL while still running.",
     "power_periods": "Machine power periods: state ON/OFF from one power event to the next, with duration in seconds. at_boot marks periods that began with an ESP32 reboot.",
     "daily_summary": "One row per device per day: starts, run minutes, counter pulses, ESP32 reboots, DI4 complete/interrupted stops.",
@@ -128,9 +129,13 @@ def setup_database():
             "SELECT relname, CASE relkind WHEN 'v' THEN 'VIEW' ELSE 'TABLE' END FROM pg_class c "
             "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND relname = ANY(%s)",
             (READABLE,)).fetchall())
+        columns = set(conn.execute(
+            "SELECT table_name || '.' || column_name FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = ANY(%s)", (READABLE,)).fetchall())
+        columns = {c[0] for c in columns}
         for key, text in COMMENTS.items():
             obj, _, col = key.partition(".")
-            if obj not in kinds:
+            if obj not in kinds or (col and key not in columns):
                 continue
             if col:
                 conn.execute(pgsql.SQL("COMMENT ON COLUMN {}.{} IS {}").format(
@@ -382,10 +387,12 @@ if mcp is not None:
              ORDER BY device, event_time DESC, id DESC""")
         today = await today_local()
         totals = await fetch("SELECT * FROM daily_summary WHERE day = %s ORDER BY device", (today,))
-        return {"machine": records(machine), "status": records(status), "today": records(totals),
+        return {"machine_last_event": records(machine), "status": records(status), "today": records(totals),
                 "today_date": today.isoformat(),
-                "note": "If status.power_on is false the machine is stopped whatever the last event says; "
-                        "if the logger is unreachable the machine state may be out of date."}
+                "note": "Best real-time signal: status.moving (true = the DI4 pulse counter is rising, the "
+                        "machine is turning). machine_last_event can lag by up to 30 s for starts. If "
+                        "status.power_on is false the machine is stopped; if the logger is unreachable "
+                        "everything here may be out of date."}
 
 
 # ---------------------------------------------------------------- start-up

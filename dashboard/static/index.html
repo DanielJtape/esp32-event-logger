@@ -132,7 +132,7 @@ const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
-let state = { days: Number(localStorage.getItem('days') || 7), date: null, overview: null, timeline: null };
+let state = { days: Number(localStorage.getItem('days') || 7), date: null, overview: null, timeline: null, live: null };
 
 // ---------- formatting
 function parseLocal(s) { // naive "YYYY-MM-DDTHH:MM:SS" = ESP32 wall-clock time; keep it as-is
@@ -256,22 +256,31 @@ const ICON = {
 };
 const badge = (kind, label) => `<span class="badge">${ICON[kind]}${esc(label)}</span>`;
 
-function machineState(o) {
-  // Running / Stopped from the latest STARTING or STOPPING event; Unknown when the
-  // logger or collector isn't reporting (the last known state may be out of date).
-  const m = o.machine, st = o.status;
-  if (!m) return [badge('warning', 'No data yet'), 'No start/stop events logged'];
-  const power = st && st.power_on != null ? ` · power ${st.power_on ? 'ON' : 'OFF'}` : '';
-  const since = `since ${fmtDateTime(m.since_local)} (${fmtDur(m.seconds)})`;
+const fmtInstant = (iso) => { const d = new Date(iso); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${fmtTime(d)}`; };
+
+function machineState(L) {
+  // Running / Stopped. Primary signal: the DI4 pulse counter rising since the collector's
+  // previous 3-second check (status.moving). If the collector doesn't report that yet,
+  // fall back to the latest STARTING / STOPPING event. Unknown when nothing is reporting.
+  const st = L && L.status, m = L && L.machine;
+  if (!st && !m) return [badge('warning', 'No data yet'), 'Nothing logged yet'];
   const stale = !st || !st.reachable || (Date.now() - new Date(st.polled_at).getTime()) / 1000 > 300;
-  if (stale) return [badge('warning', 'Unknown'), `Last known: ${m.event === 'STARTING' ? 'running' : 'stopped'} ${since}`];
-  if (st.power_on === false) return [badge('stopped', 'Stopped'), `Machine power is OFF · last event ${fmtDateTime(m.since_local)}`];
-  if (m.event === 'STARTING') return [badge('good', 'Running'), since + power];
-  return [badge('stopped', 'Stopped'), since + power];
+  const lastEvent = m ? `last ${m.event === 'STARTING' ? 'start' : 'stop'} ${fmtDateTime(m.since_local)}` : '';
+  if (stale) return [badge('warning', 'Unknown'), st ? `Logger not reporting · ${lastEvent}` : 'Collector has not reported'];
+  if (st.power_on === false) return [badge('stopped', 'Stopped'), `Machine power is OFF · ${lastEvent}`];
+  if (st.moving === true || st.moving === false) {
+    const since = L.moving_since ? `since ${fmtInstant(L.moving_since)} (${fmtDur((Date.now() - new Date(L.moving_since).getTime()) / 1000)})` : '';
+    return st.moving ? [badge('good', 'Running'), `${since} · turning (DI4 pulses)`]
+                     : [badge('stopped', 'Stopped'), `${since} · ${lastEvent}`];
+  }
+  if (!m) return [badge('warning', 'No data yet'), 'No start/stop events logged'];
+  const since = `since ${fmtDateTime(m.since_local)} (${fmtDur(m.seconds)})`;
+  return m.event === 'STARTING' ? [badge('good', 'Running'), since] : [badge('stopped', 'Stopped'), since];
 }
 
 function renderTiles(o) {
-  const st = o.status, d = o.daily;
+  const L = state.live || { status: o.status, machine: o.machine };
+  const st = L.status, d = o.daily;
   const sum = (k) => d.reduce((a, r) => a + (r[k] || 0), 0);
   const period = o.days === 1 ? 'today' : `last ${o.days} days`;
   let logger, loggerDetail;
@@ -283,7 +292,7 @@ function renderTiles(o) {
     else { logger = badge('good', 'Online'); loggerDetail = `Last update ${ago(st.polled_at)}`; }
   }
   const runSec = sum('run_seconds'), starts = sum('starts');
-  const [machine, machineDetail] = machineState(o);
+  const [machine, machineDetail] = machineState(L);
   const tiles = [
     ['Machine', machine, machineDetail],
     ['Logger', logger, loggerDetail],
@@ -395,6 +404,12 @@ function renderOverview() {
   columnChart($('#c-boots'), o.daily, [{ key: 'reboots', label: 'Reboots', color: '--s1' }], { aria: 'ESP32 reboots per day' });
   renderLog(o);
 }
+async function loadLive() {
+  try {
+    state.live = await getJSON('/api/live');
+    if (state.overview) renderTiles(state.overview);
+  } catch (e) { /* the 15-second refresh reports errors; keep the last tiles */ }
+}
 async function loadOverview() {
   try {
     state.overview = await getJSON(`/api/overview?days=${state.days}`);
@@ -430,14 +445,14 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { re
   setRange([1, 7, 30, 90].includes(state.days) ? state.days : 7, false);
   await loadOverview();
   await loadTimeline();
-  // Refresh every 5 s; skip while the tab is hidden, and never overlap two refreshes.
-  let busy = false;
-  setInterval(async () => {
-    if (busy || document.hidden) return;
-    busy = true;
-    try { await loadOverview(); await loadTimeline(); } finally { busy = false; }
-  }, 5000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadOverview(); loadTimeline(); } });
+  // Machine/Logger tiles every 3 s from the small live feed; charts, timeline and log every
+  // 15 s. Both pause while the tab is hidden and never overlap.
+  await loadLive();
+  const every = (ms, fn) => { let busy = false; setInterval(async () => {
+    if (busy || document.hidden) return; busy = true; try { await fn(); } finally { busy = false; } }, ms); };
+  every(3000, loadLive);
+  every(15000, async () => { await loadOverview(); await loadTimeline(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadLive(); loadOverview(); loadTimeline(); } });
 })();
 </script>
 </body>

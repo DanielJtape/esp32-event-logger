@@ -14,6 +14,9 @@ fetched every few seconds):
     so it is recorded but never treated as a change;
   * every SWEEP_SECONDS (default 30) fetch the CSVs anyway, to pick up what the home
     page doesn't show (machine starts, counter pulses);
+  * "moving" = the DI4 pulse counter rose since the previous check, i.e. the machine is
+    turning right now; it is stored the moment it flips, so the dashboard can show
+    Running within seconds (machine STARTING events only arrive with the next sweep);
   * a status row is stored when anything changes, and at least every
     HEARTBEAT_SECONDS (default 60) so the dashboard can see the collector is alive.
 
@@ -225,6 +228,7 @@ class Poller:
         self.last_sweep = None    # monotonic time of the last full sweep
         self.last_status = None   # (reachable, power_on, di4_total, error) last stored
         self.last_status_at = None
+        self.prev_total = None    # DI4 pulse counter at the previous successful check
 
     def tick(self, conn, force_sweep=False):
         cfg, now = self.cfg, time.monotonic()
@@ -250,14 +254,21 @@ class Poller:
             self.home = signature
 
         power_on, di4_total = (home[0], home[1]) if home else (None, None)
+        moving = None
+        if di4_total is not None:
+            if self.prev_total is not None:
+                # A drop means the logger restarted and its counter reset: not "moving".
+                moving = di4_total > self.prev_total
+            self.prev_total = di4_total
         error = "; ".join(errors) or None
-        status = (reachable, power_on, error)  # di4_total is stored but doesn't trigger a row
+        # di4_total is stored with each row but its constant changes don't trigger one.
+        status = (reachable, power_on, moving, error)
         if (status != self.last_status or new_rows or self.last_status_at is None
                 or now - self.last_status_at >= cfg["HEARTBEAT_SECONDS"]):
             conn.execute(
-                """INSERT INTO device_status (device, reachable, power_on, di4_total, new_rows, error)
-                   VALUES (%s, %s, %s, %s, %s, %s)""",
-                (cfg["DEVICE_NAME"], reachable, power_on, di4_total, new_rows, error),
+                """INSERT INTO device_status (device, reachable, power_on, di4_total, moving, new_rows, error)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                (cfg["DEVICE_NAME"], reachable, power_on, di4_total, moving, new_rows, error),
             )
             conn.commit()
             if error and status != self.last_status:

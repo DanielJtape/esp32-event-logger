@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS device_status (
     error       text
 );
 CREATE INDEX IF NOT EXISTS device_status_lookup ON device_status (device, polled_at);
+-- True when the DI4 pulse counter rose since the previous 3-second check (the machine is turning).
+ALTER TABLE device_status ADD COLUMN IF NOT EXISTS moving boolean;
 
 
 -- ---------- Views for the dashboard ----------
@@ -110,6 +112,7 @@ CREATE OR REPLACE VIEW latest_status AS
 SELECT DISTINCT ON (device)
        device, polled_at, reachable, power_on, di4_total, error,
        (SELECT max(polled_at) FROM device_status s2
-         WHERE s2.device = s.device AND s2.reachable)  AS last_seen_ok
+         WHERE s2.device = s.device AND s2.reachable)  AS last_seen_ok,
+       moving
 FROM device_status s
 ORDER BY device, polled_at DESC;

@@ -7,9 +7,14 @@ const time = new Intl.DateTimeFormat("en-GB", { timeZone: uk, timeStyle: "medium
 const date = new Intl.DateTimeFormat("en-GB", { timeZone: uk, day: "numeric", month: "short" });
 const fullDate = new Intl.DateTimeFormat("en-GB", { timeZone: uk, dateStyle: "full" });
 const hourOfDay = new Intl.DateTimeFormat("en-GB", { timeZone: uk, hour: "2-digit", hourCycle: "h23" });
+const ukDay = new Intl.DateTimeFormat("en-CA", { timeZone: uk, dateStyle: "short" });
+const ukMinute = new Intl.DateTimeFormat("en-GB", { timeZone: uk, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const dailyFields = ["operator", "failed-rolls", "master-roll-changes"];
+let logDay = ukDay.format(new Date());
 let snapshot;
 let tableVersion;
 let chartVersion;
+let feedCurrent = false;
 
 function put(id, value) {
   if (field(id).textContent !== value) field(id).textContent = value;
@@ -38,6 +43,32 @@ function machineState(state, age) {
   return ["State unknown", "neutral"];
 }
 
+function minuteOfDay(value) {
+  const [hours, minutes] = value.split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+function pace(rolls, target) {
+  if (rolls >= target) return ["Target reached", "green", ""];
+
+  const start = minuteOfDay(field("shift-start").value);
+  const end = minuteOfDay(field("shift-end").value);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    return ["In progress", "amber", "Enter shift times to track pace"];
+  }
+  if (end <= start) return ["Check shift times", "neutral", "Shift must start and end on the same day"];
+
+  const current = minuteOfDay(ukMinute.format(new Date(snapshot.as_of)));
+  if (current < start) return ["Before shift", "neutral", ""];
+  if (current >= end) return ["Target missed", "red", "Shift ended"];
+
+  const expected = Math.ceil(target * (current - start) / (end - start));
+  const detail = display(expected) + " expected by now";
+  if (rolls >= expected) return ["On pace", "green", detail];
+  if (rolls >= expected * 0.9) return ["Slightly behind", "amber", detail];
+  return ["Behind pace", "red", detail];
+}
+
 function showTarget() {
   const target = field("target").valueAsNumber;
   const configured = Number.isInteger(target) && target > 0 && target <= 9999999;
@@ -46,18 +77,19 @@ function showTarget() {
   if (!configured || !snapshot) {
     put("target-status", configured ? "Waiting for output" : "Set daily target");
     put("target-detail", "Two rolls per completed run");
-    tone("target-status", "neutral");
+    put("rolls-left", "—");
+    tone("production", "neutral");
     return;
   }
 
   const rolls = snapshot.totals.cycles * rollsPerCycle;
-  const met = rolls >= target;
   progress.max = target;
   progress.value = rolls;
-  put("target-status", met ? "Target reached" : "In progress");
-  tone("target-status", met ? "green" : "amber");
-  const remaining = met ? "" : " · " + display(target - rolls) + " to go";
-  put("target-detail", display(rolls) + " / " + display(target) + " rolls" + remaining);
+  put("rolls-left", display(Math.max(0, target - rolls)));
+  const [label, color, detail] = feedCurrent ? pace(rolls, target) : ["Output data paused", "neutral", "Last available count"];
+  put("target-status", label);
+  tone("production", color);
+  put("target-detail", display(target) + " roll target" + (detail ? " · " + detail : ""));
 }
 
 function makeRows(id, values, columns, emptyText) {
@@ -80,7 +112,7 @@ function showChart(data) {
   field("hourly").replaceChildren(...counts.map((rolls, hour) => {
     const column = document.createElement("div");
     const label = String(hour).padStart(2, "0");
-    const title = label + ":00 · " + display(rolls) + " rolls";
+    const title = label + ":00 · " + display(rolls) + " rolls · " + display(data.hourly[hour]) + " cycles";
     const meter = document.createElement("meter");
     meter.max = maximum;
     meter.value = rolls;
@@ -117,13 +149,18 @@ function showTables(data) {
 
 function render(data) {
   snapshot = data;
+  if (logDay !== data.day) {
+    logDay = data.day;
+    for (const id of dailyFields) restore(id, logDay);
+  }
   const { status, latest_event: event, totals } = data;
   const age = status ? Date.parse(data.as_of) - Date.parse(status.polled_at) : Infinity;
   const [state, signal] = machineState(status, age);
   put("report-date", fullDate.format(new Date(data.day + "T12:00:00Z")) + " · UK time");
   put("machine-state", state);
   tone("machine", signal);
-  if (status?.reachable && age <= 125000) {
+  feedCurrent = Boolean(status?.reachable && age <= 125000);
+  if (feedCurrent) {
     put("connection-text", "Logger connected");
     tone("connection", "green");
   } else {
@@ -139,25 +176,44 @@ function render(data) {
   put("median", display(totals.median_cycle == null ? null : totals.median_cycle / rollsPerCycle, " s"));
   put("mean", display(totals.mean_cycle == null ? null : totals.mean_cycle / rollsPerCycle, " s"));
   put("runtime", display(totals.run_seconds == null ? null : totals.run_seconds / 60, " min"));
+  const gap = totals.between_run_seconds;
+  put("downtime", "Time between completed runs today · " + display(gap == null ? null : gap / 60, " min"));
+  const yesterday = data.history[1];
+  const yesterdayRolls = yesterday?.recorded ? yesterday.cycles * rollsPerCycle : null;
+  put("yesterday", display(yesterdayRolls));
+  const difference = yesterdayRolls == null ? null : totals.cycles * rollsPerCycle - yesterdayRolls;
+  put("yesterday-detail", difference == null ? "No record" : (difference > 0 ? "+" : "") + display(difference) + " today vs yesterday’s total");
+  const best = data.history.slice(1).filter((day) => day.recorded)
+    .reduce((bestDay, day) => !bestDay || day.cycles > bestDay.cycles ? day : bestDay, null);
+  put("record", best ? display(best.cycles * rollsPerCycle) : "—");
+  put("record-detail", best ? date.format(new Date(best.day + "T12:00:00Z")) + " · last six days" : "Last six days");
   put("refresh-note", "Dashboard checked " + pollTime(data.as_of) + " · refresh every 3 s");
   showTarget();
   showChart(data);
   showTables(data);
 }
 
-function remember(id) {
-  const key = "jtape-ident-1:" + id;
-  const input = field(id);
+function storageKey(id, day) {
+  return "jtape-ident-1:" + (day ? day + ":" : "") + id;
+}
+
+function restore(id, day) {
   try {
-    input.value = localStorage.getItem(key) || "";
+    field(id).value = localStorage.getItem(storageKey(id, day)) || "";
   } catch {
-    document.querySelector(".settings-caption").textContent = "Display settings last until reload";
+    put("settings-note", "Entries and settings last until reload on this display.");
   }
+}
+
+function remember(id, daily = false) {
+  const input = field(id);
+  restore(id, daily ? logDay : undefined);
   input.addEventListener("input", () => {
+    if (!input.validity.valid) return;
     try {
-      localStorage.setItem(key, input.value);
+      localStorage.setItem(storageKey(id, daily ? logDay : undefined), input.value);
     } catch {
-      document.querySelector(".settings-caption").textContent = "Display settings last until reload";
+      put("settings-note", "Entries and settings last until reload on this display.");
     }
     showTarget();
   });
@@ -172,10 +228,12 @@ async function refresh() {
     if (!response.ok) throw new Error("Dashboard data unavailable");
     render(await response.json());
   } catch {
+    feedCurrent = false;
     put("connection-text", "Data connection interrupted");
     put("machine-state", "Live state unavailable");
     tone("connection", "red");
     tone("machine", "neutral");
+    showTarget();
     put("refresh-note", snapshot ? "Showing data as of " + pollTime(snapshot.as_of) : "Waiting for database connection");
   } finally {
     busy = false;
@@ -184,6 +242,9 @@ async function refresh() {
 
 remember("works-order");
 remember("target");
+remember("shift-start");
+remember("shift-end");
+for (const id of dailyFields) remember(id, true);
 refresh();
 window.setInterval(refresh, refreshMs);
 document.addEventListener("visibilitychange", refresh);

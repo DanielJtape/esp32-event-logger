@@ -2,12 +2,22 @@
 """
 ESP32 Event Logger collector.
 
-Polls the logger's CSV downloads and copies any new rows into a Postgres database.
+Copies new rows from the logger's CSV downloads into a Postgres database.
 It only ever READS from the logger: it never requests /clear.
 
+How it polls (the full CSVs cost the ESP32 about 1.5 s per round, so they are not
+fetched every few seconds):
+  * every STATUS_SECONDS (default 3): fetch only the small home page (~150 ms);
+  * when the home page shows a change (machine power, latest DI4 stop, DI4 count),
+    fetch the CSVs straight away -> stops and power changes arrive within seconds;
+  * every SWEEP_SECONDS (default 30) fetch the CSVs anyway, to pick up what the home
+    page doesn't show (machine starts, counter pulses);
+  * a status row is stored when anything changes, and at least every
+    HEARTBEAT_SECONDS (default 60) so the dashboard can see the collector is alive.
+
 Usage:
-    python collector.py            # poll forever (every POLL_SECONDS)
-    python collector.py --once     # poll once and exit (for testing / Task Scheduler)
+    python collector.py            # run forever
+    python collector.py --once     # one full poll and exit (for testing)
 
 Configuration comes from collector.ini next to this file (see collector.example.ini),
 and any setting can be overridden by an environment variable of the same name.
@@ -59,7 +69,9 @@ def load_config():
         "LOGGER_URL": get("LOGGER_URL", "http://10.10.44.212").rstrip("/"),
         "DEVICE_NAME": get("DEVICE_NAME", "esp32-logger-1"),
         "DATABASE_URL": get("DATABASE_URL"),
-        "POLL_SECONDS": int(get("POLL_SECONDS", "60")),
+        "STATUS_SECONDS": max(1.0, float(get("STATUS_SECONDS", "3"))),
+        "SWEEP_SECONDS": max(10.0, float(get("SWEEP_SECONDS", "30"))),
+        "HEARTBEAT_SECONDS": max(10.0, float(get("HEARTBEAT_SECONDS", "60"))),
         "TIMEZONE": get("TIMEZONE", "Europe/London"),
         "DATE_FORMAT": get("DATE_FORMAT", "%d/%m/%Y %H:%M:%S"),
         "LOG_FILE": get("LOG_FILE", str(HERE / "collector.log")),
@@ -81,18 +93,19 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect)
 
 
-def fetch(cfg, path, attempts=3):
+def fetch(cfg, path, attempts=3, timeout=20):
     if path not in ALLOWED_PATHS:  # belt and braces
         raise ValueError(f"refusing to request {path!r}")
     url = cfg["LOGGER_URL"] + path
     last = None
     for i in range(attempts):
         try:
-            with _opener.open(url, timeout=20) as resp:
+            with _opener.open(url, timeout=timeout) as resp:
                 return resp.read().decode("utf-8", errors="replace")
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
             last = e
-            time.sleep(2 * (i + 1))  # the ESP32 handles one request at a time; back off
+            if i + 1 < attempts:
+                time.sleep(2 * (i + 1))  # the ESP32 handles one request at a time; back off
     raise ConnectionError(f"{url}: {last}")
 
 
@@ -130,11 +143,14 @@ def to_int(value):
 
 
 def parse_home(html):
+    """Return (power_on, di4_total, latest_stop_text) from the logger's home page."""
     power = re.search(r"Machine power:\s*(ON|OFF)", html, re.I)
     total = re.search(r"const\s+total\s*=\s*(\d+)", html)
+    stop = re.search(r"latest stop\)\s*</strong>(.*?)</p>", html, re.I | re.S)
     return (
         None if not power else power.group(1).upper() == "ON",
         None if not total else int(total.group(1)),
+        None if not stop else re.sub(r"<[^>]+>|\s+", " ", stop.group(1)).strip(),
     )
 
 
@@ -171,49 +187,80 @@ def store_di4(conn, device, rows):
         return max(cur.rowcount, 0)
 
 
-# ---------------------------------------------------------------- one poll
+# ---------------------------------------------------------------- polling
 
-def poll_once(cfg, conn):
+def sweep(cfg, conn):
+    """Fetch all four CSVs and store any new rows. Returns (new_rows, errors)."""
     device = cfg["DEVICE_NAME"]
     new_rows, errors = 0, []
-    power_on = di4_total = None
-    reachable = False
+    for source, path in FEEDS.items():
+        try:
+            rows, bad = parse_csv(fetch(cfg, path), cfg)
+            if bad:
+                errors.append(f"{path}: {bad} unparseable line(s)")
+            if source == "di4":
+                n = store_di4(conn, device, rows)
+            else:
+                n = store_events(conn, device, source, rows)
+            conn.commit()
+            new_rows += n
+            if n:
+                log.info("%s: %d new of %d rows", path, n, len(rows))
+        except psycopg.Error:
+            conn.rollback()
+            raise  # database trouble: let the main loop reconnect
+        except Exception as e:
+            errors.append(f"{path}: {e}")
+    return new_rows, errors
 
-    try:
-        power_on, di4_total = parse_home(fetch(cfg, HOME))
-        reachable = True
-    except Exception as e:
-        errors.append(f"home: {e}")
 
-    if reachable:
-        for source, path in FEEDS.items():
-            try:
-                rows, bad = parse_csv(fetch(cfg, path), cfg)
-                if bad:
-                    errors.append(f"{path}: {bad} unparseable line(s)")
-                if source == "di4":
-                    n = store_di4(conn, device, rows)
-                else:
-                    n = store_events(conn, device, source, rows)
-                conn.commit()
-                new_rows += n
-                if n:
-                    log.info("%s: %d new of %d rows", path, n, len(rows))
-            except psycopg.Error:
-                conn.rollback()
-                raise  # database trouble: let the main loop reconnect
-            except Exception as e:
-                errors.append(f"{path}: {e}")
+class Poller:
+    """Remembers what the last check saw, to decide when to sweep and when to store status."""
 
-    conn.execute(
-        """INSERT INTO device_status (device, reachable, power_on, di4_total, new_rows, error)
-           VALUES (%s, %s, %s, %s, %s, %s)""",
-        (device, reachable, power_on, di4_total, new_rows, "; ".join(errors) or None),
-    )
-    conn.commit()
-    for e in errors:
-        log.warning(e)
-    return new_rows
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.home = None          # (power_on, di4_total, latest_stop_text) last seen
+        self.last_sweep = None    # monotonic time of the last full sweep
+        self.last_status = None   # (reachable, power_on, di4_total, error) last stored
+        self.last_status_at = None
+
+    def tick(self, conn, force_sweep=False):
+        cfg, now = self.cfg, time.monotonic()
+        errors, new_rows, reachable, home = [], 0, False, None
+        try:
+            # A quick check: one attempt with a short timeout, so an offline logger
+            # doesn't stall the 3-second rhythm.
+            home = parse_home(fetch(cfg, HOME, attempts=1, timeout=5))
+            reachable = True
+        except Exception as e:
+            errors.append(f"home: {e}")
+
+        if reachable:
+            changed = self.home is not None and home != self.home
+            due = self.last_sweep is None or now - self.last_sweep >= cfg["SWEEP_SECONDS"]
+            if changed or due or force_sweep:
+                if changed:
+                    log.info("logger status changed, fetching new rows")
+                new_rows, sweep_errors = sweep(cfg, conn)
+                errors += sweep_errors
+                self.last_sweep = now
+            self.home = home
+
+        power_on, di4_total = (home[0], home[1]) if home else (None, None)
+        error = "; ".join(errors) or None
+        status = (reachable, power_on, di4_total, error)
+        if (status != self.last_status or new_rows or self.last_status_at is None
+                or now - self.last_status_at >= cfg["HEARTBEAT_SECONDS"]):
+            conn.execute(
+                """INSERT INTO device_status (device, reachable, power_on, di4_total, new_rows, error)
+                   VALUES (%s, %s, %s, %s, %s, %s)""",
+                (cfg["DEVICE_NAME"], reachable, power_on, di4_total, new_rows, error),
+            )
+            conn.commit()
+            if error and status != self.last_status:
+                log.warning(error)
+            self.last_status, self.last_status_at = status, now
+        return new_rows
 
 
 # ---------------------------------------------------------------- main loop
@@ -235,8 +282,10 @@ def main():
     cfg = load_config()
     setup_logging(cfg)
     once = "--once" in sys.argv
-    log.info("collector starting: %s -> database, every %ss", cfg["LOGGER_URL"], cfg["POLL_SECONDS"])
+    log.info("collector starting: %s -> database; status check every %ss, full sweep every %ss",
+             cfg["LOGGER_URL"], cfg["STATUS_SECONDS"], cfg["SWEEP_SECONDS"])
 
+    poller = Poller(cfg)
     conn = None
     while True:
         started = time.monotonic()
@@ -245,7 +294,7 @@ def main():
                 conn = psycopg.connect(cfg["DATABASE_URL"], connect_timeout=15)
                 ensure_schema(conn)
                 log.info("connected to database")
-            poll_once(cfg, conn)
+            poller.tick(conn, force_sweep=once)
         except psycopg.Error as e:
             # Nothing is lost: the ESP32 still holds the rows, and the next
             # successful poll copies everything that was missed.
@@ -260,7 +309,7 @@ def main():
             log.exception("unexpected error, will retry")
         if once:
             break
-        time.sleep(max(1, cfg["POLL_SECONDS"] - (time.monotonic() - started)))
+        time.sleep(max(0.5, cfg["STATUS_SECONDS"] - (time.monotonic() - started)))
 
 
 if __name__ == "__main__":

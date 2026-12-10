@@ -144,6 +144,15 @@ def overview():
                    AND NOT s.reachable) AS failed_last_hour
         FROM latest_status WHERE device = %(dev)s""", p)
 
+    machine = query("""
+        SELECT e.event, e.local_time AS since_local,
+               extract(epoch FROM now() - e.event_time) AS seconds,
+               (SELECT power_on FROM latest_status WHERE device = %(dev)s) AS power_on
+          FROM events e
+         WHERE e.device = %(dev)s AND e.source = 'machine'
+         ORDER BY e.event_time DESC, e.id DESC
+         LIMIT 1""", p)
+
     daily = query("""
         WITH d AS (SELECT generate_series(%(start)s::date, %(end)s::date, interval '1 day')::date AS day)
         SELECT d.day,
@@ -191,6 +200,7 @@ def overview():
         "device": device, "devices": devices, "timezone": TIMEZONE,
         "today": today.isoformat(), "start": start.isoformat(), "days": days,
         "status": clean(status)[0] if status else None,
+        "machine": clean(machine)[0] if machine else None,
         "daily": clean(daily),
         "recent": clean(recent),
     })

@@ -70,11 +70,11 @@ COMMENTS = {
     "di4_stops.coast_down_pulses": "DI4 pulses counted after STOPPING while the machine coasted down. NULL when the coast-down was INTERRUPTED.",
     "di4_stops.coast_status": "COMPLETE = coast-down finished; INTERRUPTED = a new start happened before coast-down finished.",
     "di4_stops.local_time": "Time of the stop, as the ESP32 logged it.",
-    "device_status": "One row per collector poll (about every 60 s): whether the logger was reachable and its live status.",
+    "device_status": "Collector status: a row whenever the logger's status changes or new rows arrive, and at least once a minute. Says whether the logger was reachable and its live status.",
     "device_status.reachable": "False when the collector could not reach the ESP32 on the network.",
     "device_status.power_on": "Machine power as shown on the logger's home page at that poll.",
     "device_status.di4_total": "The logger's running DI4 test count.",
-    "device_status.new_rows": "How many new log rows that poll copied.",
+    "device_status.new_rows": "How many new log rows were copied at that moment.",
     "machine_runs": "Each machine run: a STARTING paired with the next machine event. run_seconds is set when that next event is STOPPING; ended_by is NULL while still running.",
     "power_periods": "Machine power periods: state ON/OFF from one power event to the next, with duration in seconds. at_boot marks periods that began with an ESP32 reboot.",
     "daily_summary": "One row per device per day: starts, run minutes, counter pulses, ESP32 reboots, DI4 complete/interrupted stops.",
@@ -367,13 +367,25 @@ if mcp is not None:
 
     @mcp.tool
     async def current_status() -> dict:
-        """Live status: whether each logger is reachable, machine power ON/OFF, the DI4
-        test count, when the collector last checked, and today's starts and run time."""
+        """Live status: whether the machine is running or stopped (and since when), whether
+        each logger is reachable, machine power ON/OFF, the DI4 test count, when the
+        collector last reported, and today's starts and run time. Stops and power changes
+        arrive within seconds; a new start can take up to about 30 seconds to appear."""
         audit.info("user=%s tool=current_status", who())
         status = await fetch("SELECT * FROM latest_status ORDER BY device")
+        machine = await fetch("""
+            SELECT DISTINCT ON (device) device,
+                   CASE event WHEN 'STARTING' THEN 'running' ELSE 'stopped' END AS state,
+                   local_time AS since_local,
+                   round(extract(epoch FROM now() - event_time)) AS seconds_in_state
+              FROM events WHERE source = 'machine'
+             ORDER BY device, event_time DESC, id DESC""")
         today = await today_local()
         totals = await fetch("SELECT * FROM daily_summary WHERE day = %s ORDER BY device", (today,))
-        return {"status": records(status), "today": records(totals), "today_date": today.isoformat()}
+        return {"machine": records(machine), "status": records(status), "today": records(totals),
+                "today_date": today.isoformat(),
+                "note": "If status.power_on is false the machine is stopped whatever the last event says; "
+                        "if the logger is unreachable the machine state may be out of date."}
 
 
 # ---------------------------------------------------------------- start-up

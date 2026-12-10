@@ -1,7 +1,18 @@
 # ESP32 Event Logger → Postgres collector
 
-Polls the ESP32 Event Logger every minute, copies any new rows from its CSV downloads into a
-Postgres database, and keeps a status row per poll. A dashboard (Power BI, Grafana, Metabase…)
+Watches the ESP32 Event Logger and copies new rows from its CSV downloads into a Postgres
+database:
+
+- **every 3 s** it checks the logger's small home page (about 150 ms of ESP32 time);
+- **when that page changes** (machine power, latest DI4 stop, DI4 count) it downloads the CSVs
+  straight away, so stops, DI4 results and power changes arrive within a few seconds;
+- **every 30 s** it downloads the CSVs anyway, to pick up machine starts and counter pulses,
+  which the home page doesn't show;
+- it stores a status row whenever something changes, and at least once a minute.
+
+The full CSV download costs the ESP32 about 1.5 s and grows with the log, which is why it isn't
+done every few seconds. True sub-second updates need a firmware change (the ESP32 pushing
+events, or a tiny "row counts" status page). A dashboard (Power BI, Grafana, Metabase…)
 then reads from the database.
 
 ```
@@ -18,7 +29,7 @@ It never calls `/clear`.
 |---|---|
 | `events` | Every row of the machine (`STARTING`/`STOPPING`), power and counter CSVs, tagged by `source` |
 | `di4_stops` | Every row of the DI4 CSV: run pulses, coast-down pulses, COMPLETE/INTERRUPTED |
-| `device_status` | One row per poll: was the logger reachable, machine power ON/OFF, the real DI4 total |
+| `device_status` | One row per change (and at least one a minute): logger reachable, machine power ON/OFF, the real DI4 total |
 | `machine_runs` (view) | Each STARTING paired with its STOPPING, with run length in seconds |
 | `power_periods` (view) | On/off periods with durations; `at_boot` marks rows logged at a reboot |
 | `daily_summary` (view) | Per day: starts, run minutes, counter pulses, reboots, DI4 complete/interrupted |
@@ -61,7 +72,8 @@ python collector.py          # poll forever
 ```
 
 Any setting in `collector.ini` can also be given as an environment variable
-(`DATABASE_URL`, `LOGGER_URL`, `DEVICE_NAME`, `POLL_SECONDS`, `TIMEZONE`).
+(`DATABASE_URL`, `LOGGER_URL`, `DEVICE_NAME`, `STATUS_SECONDS`, `SWEEP_SECONDS`,
+`HEARTBEAT_SECONDS`, `TIMEZONE`). The old `poll_seconds` setting is no longer used.
 
 ## Connecting Power BI
 

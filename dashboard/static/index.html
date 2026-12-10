@@ -249,11 +249,26 @@ function columnChart(el, rows, series, opts = {}) {
 
 // ---------- tiles
 const ICON = {
+  stopped: '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="7" fill="var(--ink-2)"/><rect x="4.5" y="4.5" width="5" height="5" rx="1" fill="var(--surface)"/></svg>',
   good: '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="7" fill="var(--good)"/><path d="M4 7.2l2 2 4-4.4" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   critical: '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="7" fill="var(--critical)"/><path d="M4.5 4.5l5 5M9.5 4.5l-5 5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>',
   warning: '<svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 1l6.5 12h-13z" fill="var(--warning)"/><path d="M7 5.5v3.2" stroke="#0b0b0b" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="10.7" r=".9" fill="#0b0b0b"/></svg>',
 };
 const badge = (kind, label) => `<span class="badge">${ICON[kind]}${esc(label)}</span>`;
+
+function machineState(o) {
+  // Running / Stopped from the latest STARTING or STOPPING event; Unknown when the
+  // logger or collector isn't reporting (the last known state may be out of date).
+  const m = o.machine, st = o.status;
+  if (!m) return [badge('warning', 'No data yet'), 'No start/stop events logged'];
+  const power = st && st.power_on != null ? ` · power ${st.power_on ? 'ON' : 'OFF'}` : '';
+  const since = `since ${fmtDateTime(m.since_local)} (${fmtDur(m.seconds)})`;
+  const stale = !st || !st.reachable || (Date.now() - new Date(st.polled_at).getTime()) / 1000 > 300;
+  if (stale) return [badge('warning', 'Unknown'), `Last known: ${m.event === 'STARTING' ? 'running' : 'stopped'} ${since}`];
+  if (st.power_on === false) return [badge('stopped', 'Stopped'), `Machine power is OFF · last event ${fmtDateTime(m.since_local)}`];
+  if (m.event === 'STARTING') return [badge('good', 'Running'), since + power];
+  return [badge('stopped', 'Stopped'), since + power];
+}
 
 function renderTiles(o) {
   const st = o.status, d = o.daily;
@@ -265,13 +280,13 @@ function renderTiles(o) {
     const age = (Date.now() - new Date(st.polled_at).getTime()) / 1000;
     if (age > 300) { logger = badge('critical', 'Collector silent'); loggerDetail = `Last report ${ago(st.polled_at)}`; }
     else if (!st.reachable) { logger = badge('critical', 'Logger offline'); loggerDetail = st.last_seen_ok ? `Last reached ${ago(st.last_seen_ok)}` : 'Never reached'; }
-    else { logger = badge('good', 'Online'); loggerDetail = `Checked ${ago(st.polled_at)} · ${st.polls_last_hour} checks in the last hour`; }
+    else { logger = badge('good', 'Online'); loggerDetail = `Last update ${ago(st.polled_at)}`; }
   }
-  const power = !st || st.power_on == null ? '–' : st.power_on ? 'ON' : 'OFF';
   const runSec = sum('run_seconds'), starts = sum('starts');
+  const [machine, machineDetail] = machineState(o);
   const tiles = [
+    ['Machine', machine, machineDetail],
     ['Logger', logger, loggerDetail],
-    ['Machine power', power, st ? `As of ${ago(st.polled_at)}` : ''],
     ['Machine starts', fmtNum(starts), period],
     ['Run time', fmtDur(runSec), starts ? `Average run ${fmtDur(runSec / starts)}` : period],
     ['DI4 stops', fmtNum(sum('di4_complete') + sum('di4_interrupted')), `${fmtNum(sum('di4_complete'))} complete · ${fmtNum(sum('di4_interrupted'))} interrupted`],
@@ -415,7 +430,14 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { re
   setRange([1, 7, 30, 90].includes(state.days) ? state.days : 7, false);
   await loadOverview();
   await loadTimeline();
-  setInterval(async () => { await loadOverview(); await loadTimeline(); }, 60000);
+  // Refresh every 5 s; skip while the tab is hidden, and never overlap two refreshes.
+  let busy = false;
+  setInterval(async () => {
+    if (busy || document.hidden) return;
+    busy = true;
+    try { await loadOverview(); await loadTimeline(); } finally { busy = false; }
+  }, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadOverview(); loadTimeline(); } });
 })();
 </script>
 </body>

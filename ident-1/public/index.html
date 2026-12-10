@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IDENT 1 | JTAPE Production</title>
+  <link rel="stylesheet" href="/assets/dashboard.css">
+  <script src="/assets/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <div class="identity"><strong>JTAPE</strong><span>Production monitoring</span></div>
+      <div class="connection" id="connection" data-tone="neutral"><i></i><span id="connection-text" role="status">Connecting to logger</span></div>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="intro">
+      <div><h1>IDENT 1</h1><p id="report-date">UK production day</p></div>
+      <div class="settings">
+        <label>Works order reference<input id="works-order" maxlength="80" autocomplete="off" placeholder="Enter reference"></label>
+        <label>Daily roll target<input id="target" type="number" min="1" max="9999999" inputmode="numeric" placeholder="Enter target"></label>
+        <p class="settings-caption">Saved on this display</p>
+      </div>
+    </div>
+    <section class="overview" aria-label="Current machine state and production">
+      <article class="panel machine" id="machine" data-tone="neutral">
+        <div class="machine-heading"><h2>Machine status</h2><span id="device">ESP32 logger</span></div>
+        <div class="signal-line"><i aria-hidden="true"></i><p id="machine-state" role="status">Waiting for data</p></div>
+        <dl>
+          <div><dt>Power</dt><dd id="power">—</dd></div>
+          <div><dt>Last machine event</dt><dd id="event">—</dd></div>
+          <div><dt>Last logger update</dt><dd id="poll-time">—</dd></div>
+        </dl>
+      </article>
+      <article class="panel output">
+        <div class="machine-heading"><h2>Rolls today</h2><span class="target-status" id="target-status" data-tone="neutral">Set daily target</span></div>
+        <p class="output-number" id="rolls">—</p>
+        <progress id="target-progress" value="0" max="1" aria-label="Daily roll target progress" hidden></progress>
+        <p id="target-detail" class="muted">Two rolls per completed run</p>
+      </article>
+      <article class="panel metrics">
+        <div><h2>Median roll time</h2><p id="median">—</p></div>
+        <div><h2>Average roll time</h2><p id="mean">—</p></div>
+        <div><h2>Completed runs</h2><p id="cycles">—</p></div>
+        <div><h2>Completed run time</h2><p id="runtime">—</p></div>
+      </article>
+    </section>
+    <section class="panel chart-panel">
+      <div class="section-header"><div><h2>Hourly production</h2><p>Rolls by completion hour · UK time</p></div><p id="hourly-scale"></p></div>
+      <div class="chart" id="hourly" aria-label="Hourly roll counts"></div>
+    </section>
+    <div class="details">
+      <section class="panel">
+        <div class="section-header"><div><h2>Recent roll times</h2><p>Elapsed time from start to stop, divided by two</p></div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th scope="col">Completed</th><th scope="col">Cycle time</th><th scope="col">Per roll</th></tr></thead>
+          <tbody id="runs"><tr><td colspan="3">Waiting for logger data</td></tr></tbody>
+        </table></div>
+      </section>
+      <section class="panel">
+        <div class="section-header"><div><h2>Daily machine activity</h2><p>Last seven UK production days</p></div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th scope="col">Date</th><th scope="col">Rolls</th><th scope="col">DI3 pulses</th><th scope="col">DI4 complete</th><th scope="col">DI4 interrupted</th><th scope="col">Reboots</th></tr></thead>
+          <tbody id="history"><tr><td colspan="6">Waiting for logger data</td></tr></tbody>
+        </table></div>
+        <p class="table-note" id="activity-note">DI4 is interrupted when a new run starts before coast-down ends.</p>
+      </section>
+    </div>
+    <footer><span>Roll output is estimated from completed machine runs.</span><span id="refresh-note">Dashboard refreshes every 3 seconds.</span></footer>
+  </main>
+</body>
+</html>

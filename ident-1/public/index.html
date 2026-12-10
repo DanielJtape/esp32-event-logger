@@ -18,24 +18,34 @@
     <div class="intro">
       <div><h1>IDENT 1</h1><p id="report-date">UK production day</p></div>
       <div class="settings">
-        <label>Works order reference<input id="works-order" maxlength="80" autocomplete="off" placeholder="Enter reference"></label>
         <label>Daily roll target<input id="target" type="number" min="1" max="9999999" inputmode="numeric" placeholder="Enter target"></label>
-        <p class="settings-caption">Saved on this display</p>
+        <label>Shift starts<input id="shift-start" type="time"></label>
+        <label>Shift ends<input id="shift-end" type="time"></label>
       </div>
     </div>
     <section class="overview" aria-label="Current machine state and production">
       <article class="panel machine" id="machine" data-tone="neutral">
         <div class="machine-heading"><h2>Machine status</h2><span id="device">ESP32 logger</span></div>
-        <div class="signal-line"><i aria-hidden="true"></i><p id="machine-state" role="status">Waiting for data</p></div>
+        <div class="signal-line">
+          <div class="traffic-lights" aria-hidden="true"><i class="lamp-red"></i><i class="lamp-amber"></i><i class="lamp-green"></i></div>
+          <p id="machine-state" role="status">Waiting for data</p>
+        </div>
         <dl>
           <div><dt>Power</dt><dd id="power">—</dd></div>
           <div><dt>Last machine event</dt><dd id="event">—</dd></div>
           <div><dt>Last logger update</dt><dd id="poll-time">—</dd></div>
         </dl>
       </article>
-      <article class="panel output">
-        <div class="machine-heading"><h2>Rolls today</h2><span class="target-status" id="target-status" data-tone="neutral">Set daily target</span></div>
-        <p class="output-number" id="rolls">—</p>
+      <article class="panel output" id="production" data-tone="neutral">
+        <h2>Production against target</h2>
+        <div class="signal-line">
+          <div class="traffic-lights" aria-hidden="true"><i class="lamp-red"></i><i class="lamp-amber"></i><i class="lamp-green"></i></div>
+          <p id="target-status" role="status">Set daily target</p>
+        </div>
+        <div class="production-totals">
+          <div><p class="muted">Estimated rolls today</p><p class="output-number" id="rolls">—</p></div>
+          <div><p class="muted">Rolls to target</p><p class="output-number" id="rolls-left">—</p></div>
+        </div>
         <progress id="target-progress" value="0" max="1" aria-label="Daily roll target progress" hidden></progress>
         <p id="target-detail" class="muted">Two rolls per completed run</p>
       </article>
@@ -44,10 +54,21 @@
         <div><h2>Average roll time</h2><p id="mean">—</p></div>
         <div><h2>Completed runs</h2><p id="cycles">—</p></div>
         <div><h2>Completed run time</h2><p id="runtime">—</p></div>
+        <div><h2>Yesterday’s rolls</h2><p id="yesterday">—</p><small id="yesterday-detail"></small></div>
+        <div><h2>Best previous day</h2><p id="record">—</p><small id="record-detail">Last six days</small></div>
       </article>
     </section>
+    <section class="panel production-log" aria-labelledby="production-log-title">
+      <div class="section-header"><div><h2 id="production-log-title">Production log</h2><p id="settings-note">Entries and target settings are saved on this display.</p></div></div>
+      <div class="log-fields">
+        <label>Operator<input id="operator" maxlength="80" autocomplete="off" placeholder="Enter name"></label>
+        <label>Works order reference<input id="works-order" maxlength="80" autocomplete="off" placeholder="Enter reference"></label>
+        <label>Failed rolls<input id="failed-rolls" type="number" min="0" max="9999999" inputmode="numeric" placeholder="0"></label>
+        <label>Master-roll changes<input id="master-roll-changes" type="number" min="0" max="9999999" inputmode="numeric" placeholder="0"></label>
+      </div>
+    </section>
     <section class="panel chart-panel">
-      <div class="section-header"><div><h2>Hourly production</h2><p>Rolls by completion hour · UK time</p></div><p id="hourly-scale"></p></div>
+      <div class="section-header"><div><h2>Hourly production</h2><p>Rolls and cycles by completion hour · UK time</p></div><p id="hourly-scale"></p></div>
       <div class="chart" id="hourly" aria-label="Hourly roll counts"></div>
     </section>
     <div class="details">
@@ -64,10 +85,11 @@
           <thead><tr><th scope="col">Date</th><th scope="col">Rolls</th><th scope="col">DI3 pulses</th><th scope="col">DI4 complete</th><th scope="col">DI4 interrupted</th><th scope="col">Reboots</th></tr></thead>
           <tbody id="history"><tr><td colspan="6">Waiting for logger data</td></tr></tbody>
         </table></div>
-        <p class="table-note" id="activity-note">DI4 is interrupted when a new run starts before coast-down ends.</p>
+        <p class="table-note">DI4 is interrupted when a new run starts before coast-down ends.</p>
+        <p class="table-note" id="downtime">Time between completed runs today · —</p>
       </section>
     </div>
-    <footer><span>Roll output is estimated from completed machine runs.</span><span id="refresh-note">Dashboard refreshes every 3 seconds.</span></footer>
+    <footer><span>Roll output is estimated from completed machine runs. Failed rolls are logged separately.</span><span id="refresh-note">Dashboard refreshes every 3 seconds.</span></footer>
   </main>
 </body>
 </html>

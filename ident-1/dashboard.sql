@@ -7,9 +7,13 @@ WITH clock AS (
   WHERE r.device = c.device AND r.ended_by = 'STOPPING' AND r.run_seconds >= 0
     AND r.stopped_local >= c.day - 6 AND r.stopped_local < c.day + 1
 ), today AS (
-  SELECT r.* FROM completed r CROSS JOIN clock c WHERE r.stopped_local >= c.day
+  SELECT r.*, extract(epoch FROM (
+           r.started_local - lag(r.stopped_local) OVER (ORDER BY r.stopped_local, r.started_local)
+         )) AS gap_seconds
+  FROM completed r CROSS JOIN clock c WHERE r.stopped_local >= c.day
 ), today_totals AS (
   SELECT count(*) AS cycles, sum(run_seconds)::float8 AS run_seconds,
+         sum(greatest(gap_seconds, 0)) FILTER (WHERE gap_seconds IS NOT NULL)::float8 AS between_run_seconds,
          avg(run_seconds)::float8 AS mean_cycle,
          percentile_cont(0.5) WITHIN GROUP (ORDER BY run_seconds) AS median_cycle
   FROM today
@@ -36,7 +40,8 @@ SELECT jsonb_build_object(
   ),
   'runs', (
     SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.stopped_local DESC, r.started_local DESC), '[]')
-    FROM (SELECT * FROM today ORDER BY stopped_local DESC, started_local DESC LIMIT 12) r
+    FROM (SELECT started_local, stopped_local, run_seconds
+          FROM today ORDER BY stopped_local DESC, started_local DESC LIMIT 12) r
   ),
   'hourly', (
     SELECT jsonb_agg(coalesce(h.cycles, 0) ORDER BY hours.hour)

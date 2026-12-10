@@ -2,7 +2,11 @@
 
 The dashboard reads the ESP32 event logger PostgreSQL database and updates every three seconds while the page is visible. The logger supplies movement from the DI4 counter and sends status updates independently of the start/stop logs. A completed run is assigned to the UK date and hour of its stop. Output is estimated at two rolls per completed run. Median and average roll time are calculated from machine cycle duration.
 
-Daily roll target and works order reference are saved in the browser for that display. The order reference is a display label. Output counts are for the entire UK production day.
+The machine traffic light uses logger movement, power and availability. Running is green, stopped with power on is amber, and powered off or unreachable is red. Stale or conflicting readings are amber and missing readings have no active light.
+
+The production traffic light follows the daily roll target and optional same-day UK shift times. At or above the expected pace is green, up to 10% behind pace is amber, and further behind is red. A reached target is green and a missed target at shift end is red. Before the shift there is no pace signal. Without shift times the light is amber while the daily target is in progress. Expected pace is linear across the entered shift.
+
+Targets, shift times and the works order reference are saved in the browser for that display. Operator, failed rolls and master-roll changes are saved separately for each UK production day. Output is the estimated daily total and failed rolls are logged separately. Gaps between completed runs exclude time before the first and after the last completed run.
 
 ## Render web service
 

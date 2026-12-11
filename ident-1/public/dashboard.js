@@ -167,6 +167,13 @@ function render(data) {
     put("connection-text", state);
     tone("connection", signal);
   }
+  const daily = data.history[0];
+  put("signal-moving", !feedCurrent || status?.moving == null ? "Unknown / stale" : status.moving ? "🟢 Moving" : "🟠 Stopped");
+  put("signal-di3", feedCurrent ? display(daily?.di3) : "Unknown / stale");
+  put("signal-di4", feedCurrent ? display(status?.di4_total) : "Unknown / stale");
+  put("signal-complete", feedCurrent ? display(daily?.di4_complete) : "Unknown / stale");
+  put("signal-interrupted", feedCurrent ? display(daily?.di4_interrupted) : "Unknown / stale");
+  put("signal-reboots", feedCurrent ? display(daily?.reboots) : "Unknown / stale");
   put("device", data.device);
   put("power", status?.power_on == null ? "—" : status.power_on ? "On" : "Off");
   put("event", event ? event.event + " · " + pollTime(event.at) : "—");
@@ -229,6 +236,7 @@ async function refresh() {
     render(await response.json());
   } catch {
     feedCurrent = false;
+    for (const id of ["signal-moving","signal-di3","signal-di4","signal-complete","signal-interrupted","signal-reboots"]) put(id, "Unknown / stale");
     put("connection-text", "Data connection interrupted");
     put("machine-state", "Live state unavailable");
     tone("connection", "red");

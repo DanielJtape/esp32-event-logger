@@ -226,6 +226,77 @@ function remember(id, daily = false) {
   });
 }
 
+function setUpHistorySearch() {
+  const form = field("history-form");
+  const submit = field("history-submit");
+  const previous = field("history-prev");
+  const next = field("history-next");
+  let filters;
+  let page = 1;
+
+  field("history-date").value = logDay;
+
+  async function search(requestedPage) {
+    if (submit.disabled) return;
+    submit.disabled = true;
+    previous.disabled = true;
+    next.disabled = true;
+    field("history-results").hidden = true;
+    put("history-status", "Searching production history…");
+    try {
+      const params = new URLSearchParams(filters);
+      params.set("page", requestedPage);
+      const response = await fetch("/api/history?" + params, { signal: AbortSignal.timeout(12000) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+
+      page = data.page;
+      const day = fullDate.format(new Date(filters.get("date") + "T12:00:00Z"));
+      const start = filters.get("start") || "00:00";
+      const end = filters.get("end") || "24:00";
+      const period = day + " · " + start + "–" + end + " UK";
+      const { cycles, run_seconds: runtime, mean_cycle: average } = data.totals;
+      if (!cycles) {
+        put("history-status", period + " · No completed runs found");
+        return;
+      }
+
+      const first = (page - 1) * data.page_size + 1;
+      const last = first - 1 + data.runs.length;
+      put("history-status", [
+        period, display(cycles) + " completed runs", display(cycles * rollsPerCycle) + " estimated rolls",
+        display(runtime / 60, " min") + " total run time",
+        display(average / rollsPerCycle, " s") + " average per roll",
+        "Showing " + display(first) + "–" + display(last),
+      ].join(" · "));
+      makeRows("history-runs", data.runs.map((run) => [
+        run.stopped_local.slice(11, 19), display(run.run_seconds, " s"),
+        display(run.run_seconds / rollsPerCycle, " s"),
+      ]), 3, "No runs on this page");
+      field("history-pages").hidden = cycles <= data.page_size;
+      previous.disabled = page <= 1;
+      next.disabled = last >= cycles || data.runs.length === 0;
+      field("history-results").hidden = false;
+    } catch (error) {
+      const message = error instanceof SyntaxError || error.name === "TimeoutError" || error instanceof TypeError
+        ? "Could not search production history. Try again shortly."
+        : error.message;
+      put("history-status", message);
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    filters = new URLSearchParams(new FormData(form));
+    search(1);
+  });
+  previous.addEventListener("click", () => search(page - 1));
+  next.addEventListener("click", () => search(page + 1));
+}
+
 let busy = false;
 async function refresh() {
   if (busy || document.hidden) return;
@@ -253,6 +324,7 @@ remember("target");
 remember("shift-start");
 remember("shift-end");
 for (const id of dailyFields) remember(id, true);
+setUpHistorySearch();
 refresh();
 window.setInterval(refresh, refreshMs);
 document.addEventListener("visibilitychange", refresh);

@@ -20,6 +20,9 @@ h1, h2, p, dl, dd { margin: 0; }
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
 }
 .masthead-inner { min-height: 64px; }
+.machine-nav { display: flex; flex-wrap: wrap; gap: 5px; }
+.machine-nav a { color: var(--muted); text-decoration: none; padding: 6px 10px; border-radius: 6px; white-space: nowrap; }
+.machine-nav a:hover, .machine-nav a[aria-current="page"] { background: #26343e; color: var(--text); }
 .identity strong { font-size: 23px; letter-spacing: -.06em; line-height: 1; border-left: 4px solid #ee323e; padding-left: 9px; }
 .identity span, .intro p, .muted, .section-header p, footer { color: var(--muted); font-size: .88rem; }
 .connection { gap: 8px; color: var(--tone); font-size: .86rem; }
@@ -94,6 +97,7 @@ footer { padding: 16px 0 22px; align-items: flex-start; }
   .details { grid-template-columns: 1fr; }
 }
 @media (max-width: 620px) {
+  .masthead-inner { flex-wrap: wrap; gap: 7px; padding-block: 8px; }
   .shell { width: calc(100% - 28px); }
   .identity span { display: none; }
   .intro { align-items: stretch; flex-direction: column; }

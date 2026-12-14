@@ -63,6 +63,20 @@ Check `collector.log` in the folder for progress. To stop it:
 `Stop-ScheduledTask "ESP32 Event Collector"`. To remove it:
 `Unregister-ScheduledTask "ESP32 Event Collector"`.
 
+### Advanced collector on the same Windows PC
+
+Copy the collector into a separate folder, for example `C:\esp32-collector-advanced`.
+In that folder's `collector.ini`, set `logger_url` to the Advanced Waveshare's LAN address,
+`device_name` to `advanced`, and `database_url` to the same logger database.
+The Advanced firmware needs to serve the logger CSV endpoints described above.
+Run the installer from the Advanced folder with its own task name:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 -TaskName "ESP32 Event Collector - Advanced"
+```
+
+Check the new folder's `collector.log` for a successful pull from the Advanced device.
+
 ## Run by hand (any OS)
 
 ```bash

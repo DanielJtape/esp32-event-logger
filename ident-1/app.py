@@ -6,17 +6,25 @@ from pathlib import Path
 from threading import Lock
 from time import monotonic
 
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, render_template, request, send_from_directory
 
 BASE = Path(__file__).resolve().parent
 SQL = (BASE / "dashboard.sql").read_text()
 HISTORY_SQL = (BASE / "history.sql").read_text()
-DEVICE = os.environ.get("LOGGER_DEVICE", "esp32-logger-1")
+IDENT_DEVICE = os.environ.get("LOGGER_DEVICE", "esp32-logger-1")
+ADVANCED_DEVICE = os.environ.get("ADVANCED_LOGGER_DEVICE", "advanced")
+advanced_rolls = os.environ.get("ADVANCED_ROLLS_PER_CYCLE", "")
+ADVANCED_ROLLS_PER_CYCLE = (
+    int(advanced_rolls) if advanced_rolls.isdecimal() and len(advanced_rolls) <= 6 else 0
+)
+MACHINES = {
+    "ident-1": ("IDENT 1", IDENT_DEVICE, 2),
+    "advanced": ("Advanced", ADVANCED_DEVICE, ADVANCED_ROLLS_PER_CYCLE),
+}
 HISTORY_PAGE_SIZE = 50
 app = Flask(__name__, static_folder=None)
-cache_lock = Lock()
-cached_until = 0
-cached_dashboard = None
+cache_locks = {machine: Lock() for machine in MACHINES}
+dashboard_cache = {}
 
 
 def read_logger(sql, **params):
@@ -27,11 +35,7 @@ def read_logger(sql, **params):
         connect_timeout=4,
         options="-c default_transaction_read_only=on -c statement_timeout=5000",
     ) as connection:
-        return connection.execute(sql, {"device": DEVICE, **params}).fetchone()[0]
-
-
-def read_dashboard():
-    return read_logger(SQL)
+        return connection.execute(sql, params).fetchone()[0]
 
 
 @app.before_request
@@ -55,7 +59,7 @@ def require_sign_in():
             pass
 
     return Response(
-        "Sign in to view IDENT 1.\n",
+        "Sign in to view the JTAPE dashboards.\n",
         status=401,
         headers={"WWW-Authenticate": 'Basic realm="JTAPE IDENT 1", charset="UTF-8"'},
     )
@@ -78,8 +82,10 @@ def health():
 
 
 @app.get("/")
-def home():
-    return send_from_directory(BASE / "public", "index.html")
+@app.get("/advanced", defaults={"machine": "advanced"}, strict_slashes=False)
+def home(machine="ident-1"):
+    label, _, rolls_per_cycle = MACHINES[machine]
+    return render_template("index.html", machine=machine, label=label, rolls_per_cycle=rolls_per_cycle)
 
 
 @app.get("/assets/<path:filename>")
@@ -88,23 +94,32 @@ def asset(filename):
 
 
 @app.get("/api/dashboard")
-def dashboard():
-    global cached_until, cached_dashboard
-    with cache_lock:
+@app.get("/advanced/api/dashboard", defaults={"machine": "advanced"})
+def dashboard(machine="ident-1"):
+    _, device, _ = MACHINES[machine]
+    if machine == "advanced" and device == IDENT_DEVICE:
+        return jsonify(error="Advanced requires its own logger device name."), 503
+    with cache_locks[machine]:
+        cached_until, cached_dashboard = dashboard_cache.get(machine, (0, None))
         if monotonic() >= cached_until:
             try:
-                cached_dashboard = read_dashboard()
+                cached_dashboard = read_logger(SQL, device=device)
             except Exception as error:
                 app.logger.warning("Logger query failed (%s)", type(error).__name__)
                 cached_dashboard = None
             cached_until = monotonic() + (0.8 if cached_dashboard is not None else 3)
+            dashboard_cache[machine] = (cached_until, cached_dashboard)
         if cached_dashboard is None:
             return jsonify(error="The logger database is unavailable."), 503
         return jsonify(cached_dashboard)
 
 
 @app.get("/api/history")
-def search_history():
+@app.get("/advanced/api/history", defaults={"machine": "advanced"})
+def search_history(machine="ident-1"):
+    _, device, _ = MACHINES[machine]
+    if machine == "advanced" and device == IDENT_DEVICE:
+        return jsonify(error="Advanced requires its own logger device name."), 503
     try:
         day = date.fromisoformat(request.args.get("date", ""))
         start_time = request.args.get("start", "")
@@ -127,7 +142,7 @@ def search_history():
 
     try:
         result = read_logger(
-            HISTORY_SQL, start=start, end=end,
+            HISTORY_SQL, device=device, start=start, end=end,
             limit=HISTORY_PAGE_SIZE, offset=(page - 1) * HISTORY_PAGE_SIZE,
         )
     except Exception as error:

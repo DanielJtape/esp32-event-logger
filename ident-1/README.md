@@ -23,3 +23,12 @@ Place this directory on a dedicated Git branch. Set the Render web service root 
 - `LOGGER_DEVICE`: Optional. Defaults to `esp32-logger-1`.
 
 After deployment, confirm an unsigned request to the main page returns 401. Sign in and compare the dashboard's output and last logger update with the database. The health check confirms the web process is running. The authenticated `/api/dashboard` endpoint confirms the database connection.
+
+## Advanced dashboard
+
+The same service serves the Advanced page at `/advanced` with the same login.
+Its current status and history are filtered to the collector name `advanced`.
+Set `ADVANCED_LOGGER_DEVICE` only if the Advanced collector uses a different name.
+Advanced uses completed cycles for output and pace. Set `ADVANCED_ROLLS_PER_CYCLE`
+to a positive integer once the roll yield is confirmed.
+Targets and manual entries are saved separately for each machine in the browser.

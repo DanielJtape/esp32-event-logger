@@ -1,7 +1,11 @@
 const field = (id) => document.getElementById(id);
 const uk = "Europe/London";
 const refreshMs = 3000;
-const rollsPerCycle = 2;
+const { machine } = document.body.dataset;
+const rollsPerCycle = Number(document.body.dataset.rollsPerCycle);
+const unitsPerCycle = rollsPerCycle || 1;
+const unit = rollsPerCycle ? "roll" : "cycle";
+const api = machine === "advanced" ? "/advanced/api/" : "/api/";
 const format = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
 const time = new Intl.DateTimeFormat("en-GB", { timeZone: uk, timeStyle: "medium" });
 const date = new Intl.DateTimeFormat("en-GB", { timeZone: uk, day: "numeric", month: "short" });
@@ -15,6 +19,7 @@ let snapshot;
 let tableVersion;
 let chartVersion;
 let feedCurrent = false;
+let hasLoggerData = false;
 
 function put(id, value) {
   if (field(id).textContent !== value) field(id).textContent = value;
@@ -73,23 +78,23 @@ function showTarget() {
   const target = field("target").valueAsNumber;
   const configured = Number.isInteger(target) && target > 0 && target <= 9999999;
   const progress = field("target-progress");
-  progress.hidden = !configured || !snapshot;
-  if (!configured || !snapshot) {
+  progress.hidden = !configured || !hasLoggerData;
+  if (!configured || !hasLoggerData) {
     put("target-status", configured ? "Waiting for output" : "Set daily target");
-    put("target-detail", "Two rolls per completed run");
+    put("target-detail", rollsPerCycle ? display(rollsPerCycle) + " rolls per completed run" : "One count per completed cycle");
     put("rolls-left", "—");
     tone("production", "neutral");
     return;
   }
 
-  const rolls = snapshot.totals.cycles * rollsPerCycle;
+  const rolls = snapshot.totals.cycles * unitsPerCycle;
   progress.max = target;
   progress.value = rolls;
   put("rolls-left", display(Math.max(0, target - rolls)));
   const [label, color, detail] = feedCurrent ? pace(rolls, target) : ["Output data paused", "neutral", "Last available count"];
   put("target-status", label);
   tone("production", color);
-  put("target-detail", display(target) + " roll target" + (detail ? " · " + detail : ""));
+  put("target-detail", display(target) + " " + unit + " target" + (detail ? " · " + detail : ""));
 }
 
 function makeRows(id, values, columns, emptyText) {
@@ -107,12 +112,12 @@ function showChart(data) {
   const version = JSON.stringify([data.hourly, currentHour]);
   if (version === chartVersion) return;
   chartVersion = version;
-  const counts = data.hourly.map((cycles) => cycles * rollsPerCycle);
+  const counts = data.hourly.map((cycles) => cycles * unitsPerCycle);
   const maximum = Math.max(1, ...counts);
   field("hourly").replaceChildren(...counts.map((rolls, hour) => {
     const column = document.createElement("div");
     const label = String(hour).padStart(2, "0");
-    const title = label + ":00 · " + display(rolls) + " rolls · " + display(data.hourly[hour]) + " cycles";
+    const title = label + ":00 · " + (rollsPerCycle ? display(rolls) + " rolls · " : "") + display(data.hourly[hour]) + " cycles";
     const meter = document.createElement("meter");
     meter.max = maximum;
     meter.value = rolls;
@@ -125,7 +130,7 @@ function showChart(data) {
     column.append(meter, text);
     return column;
   }));
-  put("hourly-scale", "Peak hour · " + display(Math.max(...counts)) + " rolls");
+  put("hourly-scale", "Peak hour · " + display(Math.max(...counts)) + " " + unit + "s");
 }
 
 function showTables(data) {
@@ -135,11 +140,11 @@ function showTables(data) {
   makeRows("runs", data.runs.map((run) => [
     run.stopped_local.slice(11, 19),
     display(run.run_seconds, " s"),
-    display(run.run_seconds / rollsPerCycle, " s"),
-  ]), 3, "No completed runs today");
+    ...(rollsPerCycle ? [display(run.run_seconds / unitsPerCycle, " s")] : []),
+  ]), rollsPerCycle ? 3 : 2, "No completed runs today");
   makeRows("history", data.history.map((day) => [
     date.format(new Date(day.day + "T12:00:00Z")),
-    day.recorded ? display(day.cycles * rollsPerCycle) : "—",
+    day.recorded ? display(day.cycles * unitsPerCycle) : "—",
     display(day.di3),
     display(day.di4_complete),
     display(day.di4_interrupted),
@@ -155,7 +160,8 @@ function render(data) {
   }
   const { status, latest_event: event, totals } = data;
   const age = status ? Date.parse(data.as_of) - Date.parse(status.polled_at) : Infinity;
-  const [state, signal] = machineState(status, age);
+  hasLoggerData = machine !== "advanced" || Boolean(status || event);
+  const [state, signal] = hasLoggerData ? machineState(status, age) : ["Awaiting Advanced logger", "neutral"];
   put("report-date", fullDate.format(new Date(data.day + "T12:00:00Z")) + " · UK time");
   put("machine-state", state);
   tone("machine", signal);
@@ -178,30 +184,31 @@ function render(data) {
   put("power", status?.power_on == null ? "—" : status.power_on ? "On" : "Off");
   put("event", event ? event.event + " · " + pollTime(event.at) : "—");
   put("poll-time", pollTime(status?.polled_at));
-  put("rolls", display(totals.cycles * rollsPerCycle));
-  put("cycles", display(totals.cycles));
-  put("median", display(totals.median_cycle == null ? null : totals.median_cycle / rollsPerCycle, " s"));
-  put("mean", display(totals.mean_cycle == null ? null : totals.mean_cycle / rollsPerCycle, " s"));
+  put("rolls", display(hasLoggerData ? totals.cycles * unitsPerCycle : null));
+  put("cycles", display(hasLoggerData ? totals.cycles : null));
+  put("median", display(totals.median_cycle == null ? null : totals.median_cycle / unitsPerCycle, " s"));
+  put("mean", display(totals.mean_cycle == null ? null : totals.mean_cycle / unitsPerCycle, " s"));
   put("runtime", display(totals.run_seconds == null ? null : totals.run_seconds / 60, " min"));
   const gap = totals.between_run_seconds;
   put("downtime", "Time between completed runs today · " + display(gap == null ? null : gap / 60, " min"));
   const yesterday = data.history[1];
-  const yesterdayRolls = yesterday?.recorded ? yesterday.cycles * rollsPerCycle : null;
+  const yesterdayRolls = yesterday?.recorded ? yesterday.cycles * unitsPerCycle : null;
   put("yesterday", display(yesterdayRolls));
-  const difference = yesterdayRolls == null ? null : totals.cycles * rollsPerCycle - yesterdayRolls;
+  const difference = yesterdayRolls == null ? null : totals.cycles * unitsPerCycle - yesterdayRolls;
   put("yesterday-detail", difference == null ? "No record" : (difference > 0 ? "+" : "") + display(difference) + " today vs yesterday’s total");
   const best = data.history.slice(1).filter((day) => day.recorded)
     .reduce((bestDay, day) => !bestDay || day.cycles > bestDay.cycles ? day : bestDay, null);
-  put("record", best ? display(best.cycles * rollsPerCycle) : "—");
+  put("record", best ? display(best.cycles * unitsPerCycle) : "—");
   put("record-detail", best ? date.format(new Date(best.day + "T12:00:00Z")) + " · last six days" : "Last six days");
   put("refresh-note", "Dashboard checked " + pollTime(data.as_of) + " · refresh every 3 s");
   showTarget();
-  showChart(data);
+  if (hasLoggerData) showChart(data);
   showTables(data);
 }
 
 function storageKey(id, day) {
-  return "jtape-ident-1:" + (day ? day + ":" : "") + id;
+  const key = machine === "advanced" && id === "target" ? id + "-" + unit : id;
+  return "jtape-" + machine + ":" + (day ? day + ":" : "") + key;
 }
 
 function restore(id, day) {
@@ -246,7 +253,7 @@ function setUpHistorySearch() {
     try {
       const params = new URLSearchParams(filters);
       params.set("page", requestedPage);
-      const response = await fetch("/api/history?" + params, { signal: AbortSignal.timeout(12000) });
+      const response = await fetch(api + "history?" + params, { signal: AbortSignal.timeout(12000) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
 
@@ -264,15 +271,16 @@ function setUpHistorySearch() {
       const first = (page - 1) * data.page_size + 1;
       const last = first - 1 + data.runs.length;
       put("history-status", [
-        period, display(cycles) + " completed runs", display(cycles * rollsPerCycle) + " estimated rolls",
+        period, display(cycles) + " completed runs",
+        ...(rollsPerCycle ? [display(cycles * unitsPerCycle) + " estimated rolls"] : []),
         display(runtime / 60, " min") + " total run time",
-        display(average / rollsPerCycle, " s") + " average per roll",
+        display(average / unitsPerCycle, " s") + " average per " + unit,
         "Showing " + display(first) + "–" + display(last),
       ].join(" · "));
       makeRows("history-runs", data.runs.map((run) => [
         run.stopped_local.slice(11, 19), display(run.run_seconds, " s"),
-        display(run.run_seconds / rollsPerCycle, " s"),
-      ]), 3, "No runs on this page");
+        ...(rollsPerCycle ? [display(run.run_seconds / unitsPerCycle, " s")] : []),
+      ]), rollsPerCycle ? 3 : 2, "No runs on this page");
       field("history-pages").hidden = cycles <= data.page_size;
       previous.disabled = page <= 1;
       next.disabled = last >= cycles || data.runs.length === 0;
@@ -302,7 +310,7 @@ async function refresh() {
   if (busy || document.hidden) return;
   busy = true;
   try {
-    const response = await fetch("/api/dashboard", { cache: "no-store", signal: AbortSignal.timeout(12000) });
+    const response = await fetch(api + "dashboard", { cache: "no-store", signal: AbortSignal.timeout(12000) });
     if (!response.ok) throw new Error("Dashboard data unavailable");
     render(await response.json());
   } catch {

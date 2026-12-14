@@ -1,6 +1,8 @@
 # Installs the collector as a Windows scheduled task that starts at boot and
 # restarts itself if it ever stops. Run in an *Administrator* PowerShell from this folder:
 #     powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
+param([ValidateNotNullOrEmpty()][string]$TaskName = "ESP32 Event Collector")
+
 $ErrorActionPreference = "Stop"
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $dir
@@ -28,8 +30,8 @@ $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New
               -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable `
               -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -RunLevel Highest
-Register-ScheduledTask -TaskName "ESP32 Event Collector" -Action $action -Trigger $trigger `
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
     -Settings $settings -Principal $principal -Force | Out-Null
-Start-ScheduledTask -TaskName "ESP32 Event Collector"
+Start-ScheduledTask -TaskName $TaskName
 
 Write-Host "Installed and started. Log file: $dir\collector.log"

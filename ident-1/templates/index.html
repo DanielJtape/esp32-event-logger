@@ -144,8 +144,8 @@
       <section class="panel">
         <div class="section-header"><div><h2>Daily machine activity</h2><p>Last seven UK production days</p></div></div>
         <div class="table-wrap"><table>
-          <thead><tr><th scope="col">Date</th><th scope="col">{{ units|capitalize }}</th>{% if machine == "advanced" %}<th scope="col">DI3 pulses</th><th scope="col">DI4 complete</th><th scope="col">DI4 interrupted</th><th scope="col">Reboots</th>{% endif %}</tr></thead>
-          <tbody id="history"><tr><td colspan="{{ 6 if machine == 'advanced' else 2 }}">Waiting for logger data</td></tr></tbody>
+          <thead><tr><th scope="col">Date</th><th scope="col">{{ units|capitalize }}</th>{% if machine == "advanced" %}<th scope="col">DI3 pulses</th><th scope="col">DI4 complete</th><th scope="col">DI4 interrupted</th><th scope="col">Reboots</th>{% else %}<th scope="col">Run time</th>{% endif %}</tr></thead>
+          <tbody id="history"><tr><td colspan="{{ 6 if machine == 'advanced' else 3 }}">Waiting for logger data</td></tr></tbody>
         </table></div>
         {% if machine == "advanced" %}
         <p class="table-note">DI4 is interrupted when a new run starts before coast-down ends.</p>

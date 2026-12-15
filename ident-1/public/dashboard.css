@@ -13,6 +13,17 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); }
+body[data-screen-tone="green"] { --screen-colour: #116039; }
+body[data-screen-tone="amber"] { --screen-colour: #914109; }
+body[data-screen-tone="red"] { --screen-colour: #932531; }
+body[data-screen-tone] {
+  min-height: 100vh;
+  --bg: var(--screen-colour);
+  --surface: color-mix(in srgb, var(--screen-colour) 34%, #181e23);
+  --border: color-mix(in srgb, var(--screen-colour) 40%, #62717d);
+  --muted: #dfebf0;
+}
+body[data-screen-tone] .masthead { background: color-mix(in srgb, var(--screen-colour) 55%, #14191e); }
 h1, h2, p, dl, dd { margin: 0; }
 .shell { width: min(100% - 64px, 1392px); margin-inline: auto; }
 .masthead { background: #14191e; border-bottom: 1px solid var(--border); }
@@ -35,12 +46,16 @@ h1, h2, p, dl, dd { margin: 0; }
 .intro { margin: 26px 0 20px; }
 h1 { font-size: clamp(2.8rem, 5vw, 4.25rem); letter-spacing: -.065em; line-height: .98; margin-bottom: 10px; }
 .settings { display: grid; grid-template-columns: repeat(3, minmax(115px, 133px)); gap: 8px 12px; }
+.target-admin { grid-column: 1 / -1; justify-self: end; width: min(100%, 320px); }
+.target-admin summary { cursor: pointer; color: var(--text); font-size: .88rem; text-align: right; }
+.target-admin form { display: grid; gap: 10px; margin-top: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 label { display: grid; gap: 4px; color: var(--muted); font-size: .82rem; }
 input { color: var(--text); min-width: 0; width: 100%; font: inherit; padding: 8px 10px; border: 1px solid #52616d; border-radius: 5px; background: #12171b; }
 input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .overview, .details { display: grid; gap: 14px; }
 .overview { grid-template-columns: .95fr 1.05fr 1.04fr; }
 .details { grid-template-columns: 4fr 6fr; }
+[data-machine="ident-1"] .details { grid-template-columns: 1fr; }
 .panel { min-width: 0; padding: 19px 21px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .machine, .output { border-top: 3px solid var(--tone); padding-top: 17px; }
 .machine-heading { align-items: baseline; }
@@ -83,8 +98,14 @@ th, td { padding: 9px 9px 9px 0; border-bottom: 1px solid var(--border); white-s
 th { color: var(--muted); font-size: .74rem; font-weight: 600; }
 .table-note { margin-top: 10px; color: var(--muted); font-size: .79rem; }
 .history-search { margin: 14px 0; }
+.podium-panel { margin-top: 14px; }
+.podium { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.podium li { display: flex; gap: 10px; align-items: center; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.podium li > span { font-size: 1.8rem; line-height: 1; }
+.podium p { overflow-wrap: anywhere; color: var(--muted); }
+.operator-actions { margin-top: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .history-form { display: grid; grid-template-columns: repeat(3, minmax(0, 165px)) auto; align-items: end; justify-content: start; gap: 12px; }
-.history-form button, .history-pages button { font: inherit; min-height: 42px; padding: 7px 14px; border: 1px solid #52616d; border-radius: 5px; background: #26343e; color: var(--text); cursor: pointer; }
+.history-form button, .history-pages button, .target-admin button, .operator-actions button { font: inherit; min-height: 42px; padding: 7px 14px; border: 1px solid #52616d; border-radius: 5px; background: #26343e; color: var(--text); cursor: pointer; }
 .history-form button:disabled, .history-pages button:disabled { opacity: .5; cursor: default; }
 .history-form button:focus-visible, .history-pages button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 #history-status:empty, .history-pages[hidden] { display: none; }
@@ -103,6 +124,7 @@ footer { padding: 16px 0 22px; align-items: flex-start; }
   .intro { align-items: stretch; flex-direction: column; }
   .settings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .history-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .podium { grid-template-columns: 1fr; }
   .log-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .overview { grid-template-columns: 1fr; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

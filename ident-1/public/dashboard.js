@@ -20,6 +20,7 @@ let tableVersion;
 let chartVersion;
 let feedCurrent = false;
 let hasLoggerData = false;
+let approvedTarget = null;
 
 function put(id, value) {
   if (field(id).textContent !== value) field(id).textContent = value;
@@ -27,6 +28,11 @@ function put(id, value) {
 
 function tone(id, value) {
   field(id).dataset.tone = value;
+  if (machine !== "ident-1" || (id !== "machine" && id !== "production")) return;
+  const production = field("production").dataset.tone;
+  const status = production === "neutral" ? field("machine").dataset.tone : production;
+  if (status === "neutral") delete document.body.dataset.screenTone;
+  else document.body.dataset.screenTone = status;
 }
 
 function display(value, suffix = "") {
@@ -75,7 +81,7 @@ function pace(rolls, target) {
 }
 
 function showTarget() {
-  const target = field("target").valueAsNumber;
+  const target = machine === "ident-1" ? approvedTarget : field("target").valueAsNumber;
   const configured = Number.isInteger(target) && target > 0 && target <= 9999999;
   const progress = field("target-progress");
   progress.hidden = !configured || !hasLoggerData;
@@ -137,19 +143,20 @@ function showTables(data) {
   const version = JSON.stringify([data.day, data.runs, data.history]);
   if (version === tableVersion) return;
   tableVersion = version;
-  makeRows("runs", data.runs.map((run) => [
-    run.stopped_local.slice(11, 19),
-    display(run.run_seconds, " s"),
-    ...(rollsPerCycle ? [display(run.run_seconds / unitsPerCycle, " s")] : []),
-  ]), rollsPerCycle ? 3 : 2, "No completed runs today");
+  if (machine === "advanced") {
+    makeRows("runs", data.runs.map((run) => [
+      run.stopped_local.slice(11, 19),
+      display(run.run_seconds, " s"),
+      ...(rollsPerCycle ? [display(run.run_seconds / unitsPerCycle, " s")] : []),
+    ]), rollsPerCycle ? 3 : 2, "No completed runs today");
+  }
   makeRows("history", data.history.map((day) => [
     date.format(new Date(day.day + "T12:00:00Z")),
     day.recorded ? display(day.cycles * unitsPerCycle) : "—",
-    display(day.di3),
-    display(day.di4_complete),
-    display(day.di4_interrupted),
-    display(day.reboots),
-  ]), 6, "No days recorded");
+    ...(machine === "advanced" ? [
+      display(day.di3), display(day.di4_complete), display(day.di4_interrupted), display(day.reboots),
+    ] : []),
+  ]), machine === "advanced" ? 6 : 2, "No days recorded");
 }
 
 function render(data) {
@@ -157,6 +164,7 @@ function render(data) {
   if (logDay !== data.day) {
     logDay = data.day;
     for (const id of dailyFields) restore(id, logDay);
+    if (machine === "ident-1") refreshPodium();
   }
   const { status, latest_event: event, totals } = data;
   const age = status ? Date.parse(data.as_of) - Date.parse(status.polled_at) : Infinity;
@@ -173,13 +181,17 @@ function render(data) {
     put("connection-text", state);
     tone("connection", signal);
   }
-  const daily = data.history[0];
-  put("signal-moving", !feedCurrent || status?.moving == null ? "Unknown / stale" : status.moving ? "🟢 Moving" : "🟠 Stopped");
-  put("signal-di3", feedCurrent ? display(daily?.di3) : "Unknown / stale");
-  put("signal-di4", feedCurrent ? display(status?.di4_total) : "Unknown / stale");
-  put("signal-complete", feedCurrent ? display(daily?.di4_complete) : "Unknown / stale");
-  put("signal-interrupted", feedCurrent ? display(daily?.di4_interrupted) : "Unknown / stale");
-  put("signal-reboots", feedCurrent ? display(daily?.reboots) : "Unknown / stale");
+  if (machine === "advanced") {
+    const daily = data.history[0];
+    put("signal-moving", !feedCurrent || status?.moving == null ? "Unknown / stale" : status.moving ? "🟢 Moving" : "🟠 Stopped");
+    put("signal-di3", feedCurrent ? display(daily?.di3) : "Unknown / stale");
+    put("signal-di4", feedCurrent ? display(status?.di4_total) : "Unknown / stale");
+    put("signal-complete", feedCurrent ? display(daily?.di4_complete) : "Unknown / stale");
+    put("signal-interrupted", feedCurrent ? display(daily?.di4_interrupted) : "Unknown / stale");
+    put("signal-reboots", feedCurrent ? display(daily?.reboots) : "Unknown / stale");
+    const gap = totals.between_run_seconds;
+    put("downtime", "Time between completed runs today · " + display(gap == null ? null : gap / 60, " min"));
+  }
   put("device", data.device);
   put("power", status?.power_on == null ? "—" : status.power_on ? "On" : "Off");
   put("event", event ? event.event + " · " + pollTime(event.at) : "—");
@@ -189,8 +201,6 @@ function render(data) {
   put("median", display(totals.median_cycle == null ? null : totals.median_cycle / unitsPerCycle, " s"));
   put("mean", display(totals.mean_cycle == null ? null : totals.mean_cycle / unitsPerCycle, " s"));
   put("runtime", display(totals.run_seconds == null ? null : totals.run_seconds / 60, " min"));
-  const gap = totals.between_run_seconds;
-  put("downtime", "Time between completed runs today · " + display(gap == null ? null : gap / 60, " min"));
   const yesterday = data.history[1];
   const yesterdayRolls = yesterday?.recorded ? yesterday.cycles * unitsPerCycle : null;
   put("yesterday", display(yesterdayRolls));
@@ -305,6 +315,144 @@ function setUpHistorySearch() {
   next.addEventListener("click", () => search(page + 1));
 }
 
+async function setUpAdminTarget() {
+  const form = field("target-form");
+  const save = field("target-save");
+  const password = field("target-password");
+  const newTarget = field("new-target");
+  save.disabled = true;
+
+  function applyTarget(value) {
+    approvedTarget = value;
+    field("target").value = value ?? "";
+    showTarget();
+  }
+
+  try {
+    const response = await fetch("/api/target", { signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    applyTarget(result.target);
+    if (!result.admin_configured) {
+      put("target-message", "An admin password must be configured in Render before targets can be edited.");
+      return;
+    }
+  } catch {
+    put("target-message", "Could not load the target. Reload to try again.");
+    return;
+  }
+
+  save.disabled = false;
+  field("target-admin").addEventListener("toggle", () => {
+    newTarget.value = approvedTarget ?? "";
+    password.value = "";
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (save.disabled) return;
+    save.disabled = true;
+    try {
+      const response = await fetch("/api/target", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: newTarget.value === "" ? null : newTarget.valueAsNumber, password: password.value }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const result = await response.json();
+      if (response.ok) applyTarget(result.target);
+      put("target-message", response.ok ? "Daily target saved on this display." : result.error);
+    } catch {
+      put("target-message", "Could not save the target. Try again.");
+    } finally {
+      password.value = "";
+      save.disabled = false;
+    }
+  });
+}
+
+let podiumRequest = 0;
+function operatorSessions() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey("operator-sessions", logDay)) || "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+
+async function refreshPodium() {
+  if (document.hidden) return;
+  const requestId = ++podiumRequest;
+  const sessions = operatorSessions();
+  const active = sessions.at(-1)?.name;
+  put("operator-status", active ? active + " is running this session." : "No active operator session.");
+  field("operator-stop").disabled = !active;
+  if (!sessions.length) {
+    for (const place of [1, 2, 3]) put("podium-" + place, "—");
+    put("podium-note", "Start an operator session in the production log.");
+    return;
+  }
+  try {
+    const response = await fetch("/api/podium", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(sessions),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) throw new Error();
+    const { podium } = await response.json();
+    if (requestId !== podiumRequest) return;
+    for (const place of [1, 2, 3]) {
+      const names = podium.filter((operator) => operator.place === place)
+        .map((operator) => operator.name + " · " + display(operator.cycles * unitsPerCycle) + " rolls");
+      put("podium-" + place, names.join(" / ") || "—");
+    }
+    put("podium-note", podium.length ? "" : "No completed runs are assigned to an operator yet.");
+  } catch {
+    if (requestId === podiumRequest) put("podium-note", "Could not update operator standings.");
+  }
+}
+
+function recordOperator(name) {
+  const sessions = operatorSessions();
+  if ((sessions.at(-1)?.name || "") === name) return;
+  if (sessions.length >= 100) {
+    put("operator-status", "This display has reached 100 operator changes today.");
+    return;
+  }
+  const started = new Date().toISOString();
+  if (sessions.at(-1)?.started >= started) {
+    put("operator-status", "Check the display clock before changing operators.");
+    return;
+  }
+  try {
+    sessions.push({ name, started });
+    localStorage.setItem(storageKey("operator-sessions", logDay), JSON.stringify(sessions));
+  } catch {
+    put("operator-status", "Could not save the operator session on this display.");
+    return;
+  }
+  refreshPodium();
+}
+
+function setUpPodium() {
+  field("operator-start").addEventListener("click", () => {
+    const input = field("operator");
+    const name = input.value.trim().replace(/\s+/g, " ");
+    if (!name) {
+      put("operator-status", "Enter an operator name first.");
+      input.focus();
+      return;
+    }
+    const existing = operatorSessions().find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+    recordOperator(existing?.name || name);
+  });
+  field("operator-stop").addEventListener("click", () => recordOperator(""));
+  refreshPodium();
+  window.setInterval(refreshPodium, 15000);
+  document.addEventListener("visibilitychange", refreshPodium);
+}
+
 let busy = false;
 async function refresh() {
   if (busy || document.hidden) return;
@@ -315,7 +463,9 @@ async function refresh() {
     render(await response.json());
   } catch {
     feedCurrent = false;
-    for (const id of ["signal-moving","signal-di3","signal-di4","signal-complete","signal-interrupted","signal-reboots"]) put(id, "Unknown / stale");
+    if (machine === "advanced") {
+      for (const id of ["signal-moving", "signal-di3", "signal-di4", "signal-complete", "signal-interrupted", "signal-reboots"]) put(id, "Unknown / stale");
+    }
     put("connection-text", "Data connection interrupted");
     put("machine-state", "Live state unavailable");
     tone("connection", "red");
@@ -328,7 +478,11 @@ async function refresh() {
 }
 
 remember("works-order");
-remember("target");
+if (machine === "ident-1") {
+  setUpAdminTarget();
+  setUpPodium();
+}
+else remember("target");
 remember("shift-start");
 remember("shift-end");
 for (const id of dailyFields) remember(id, true);

@@ -379,6 +379,9 @@ function operatorSessions() {
 }
 
 async function refreshPodium() {
+  const podiumDate = field("podium-date");
+  podiumDate.dateTime = logDay;
+  put("podium-date", fullDate.format(new Date(logDay + "T12:00:00Z")));
   if (document.hidden) return;
   const requestId = ++podiumRequest;
   const sessions = operatorSessions();

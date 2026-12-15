@@ -28,11 +28,9 @@ function put(id, value) {
 
 function tone(id, value) {
   field(id).dataset.tone = value;
-  if (machine !== "ident-1" || (id !== "machine" && id !== "production")) return;
-  const production = field("production").dataset.tone;
-  const status = production === "neutral" ? field("machine").dataset.tone : production;
-  if (status === "neutral") delete document.body.dataset.screenTone;
-  else document.body.dataset.screenTone = status;
+  if (machine !== "ident-1" || id !== "production") return;
+  if (value === "neutral") delete document.body.dataset.screenTone;
+  else document.body.dataset.screenTone = value;
 }
 
 function display(value, suffix = "") {

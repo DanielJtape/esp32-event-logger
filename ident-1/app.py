@@ -1,16 +1,21 @@
 import base64
+import hashlib
 import hmac
+import json
 import os
 from datetime import date, datetime, time, timedelta
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from time import monotonic
 
 from flask import Flask, Response, jsonify, render_template, request, send_from_directory
+from itsdangerous import BadData, URLSafeTimedSerializer
 
 BASE = Path(__file__).resolve().parent
 SQL = (BASE / "dashboard.sql").read_text()
 HISTORY_SQL = (BASE / "history.sql").read_text()
+PODIUM_SQL = (BASE / "podium.sql").read_text()
 IDENT_DEVICE = os.environ.get("LOGGER_DEVICE", "esp32-logger-1")
 ADVANCED_DEVICE = os.environ.get("ADVANCED_LOGGER_DEVICE", "advanced")
 advanced_rolls = os.environ.get("ADVANCED_ROLLS_PER_CYCLE", "")
@@ -22,6 +27,8 @@ MACHINES = {
     "advanced": ("Advanced", ADVANCED_DEVICE, ADVANCED_ROLLS_PER_CYCLE),
 }
 HISTORY_PAGE_SIZE = 50
+TARGET_COOKIE = "__Host-jtape-ident-target"
+TARGET_MAX_AGE = 365 * 24 * 60 * 60
 app = Flask(__name__, static_folder=None)
 cache_locks = {machine: Lock() for machine in MACHINES}
 dashboard_cache = {}
@@ -93,6 +100,47 @@ def asset(filename):
     return send_from_directory(BASE / "public", filename)
 
 
+@lru_cache(maxsize=1)
+def target_signer(password):
+    key = hashlib.scrypt(
+        password.encode("utf-8"), salt=b"JTAPE IDENT 1 target v1", n=16384, r=8, p=1
+    )
+    return URLSafeTimedSerializer(key, salt="ident-1-daily-target")
+
+
+@app.route("/api/target", methods=["GET", "POST"])
+def production_target():
+    admin_password = os.environ.get("DASHBOARD_ADMIN_PASSWORD")
+    if request.method == "GET":
+        target = None
+        token = request.cookies.get(TARGET_COOKIE)
+        if admin_password and token:
+            try:
+                target = target_signer(admin_password).loads(token, max_age=TARGET_MAX_AGE)
+            except BadData:
+                pass
+        return jsonify(target=target, admin_configured=bool(admin_password))
+
+    if not admin_password:
+        return jsonify(error="Set DASHBOARD_ADMIN_PASSWORD in Render to enable target edits."), 503
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="Enter the target and admin password."), 400
+    password = body.get("password")
+    if not isinstance(password, str) or not hmac.compare_digest(password.encode(), admin_password.encode()):
+        return jsonify(error="Incorrect admin password."), 403
+    target = body.get("target")
+    if "target" not in body or (target is not None and (type(target) is not int or not 1 <= target <= 9999999)):
+        return jsonify(error="Enter a whole-number target from 1 to 9,999,999."), 400
+
+    response = jsonify(target=target, admin_configured=True)
+    response.set_cookie(
+        TARGET_COOKIE, target_signer(admin_password).dumps(target),
+        max_age=TARGET_MAX_AGE, secure=True, httponly=True, samesite="Strict",
+    )
+    return response
+
+
 @app.get("/api/dashboard")
 @app.get("/advanced/api/dashboard", defaults={"machine": "advanced"})
 def dashboard(machine="ident-1"):
@@ -112,6 +160,33 @@ def dashboard(machine="ident-1"):
         if cached_dashboard is None:
             return jsonify(error="The logger database is unavailable."), 503
         return jsonify(cached_dashboard)
+
+
+@app.post("/api/podium")
+def operator_podium():
+    transitions = request.get_json(silent=True)
+    if not isinstance(transitions, list) or len(transitions) > 100:
+        return jsonify(error="Invalid operator session list."), 400
+    previous = None
+    for entry in transitions:
+        try:
+            name = entry["name"]
+            started = datetime.fromisoformat(entry["started"])
+            if not isinstance(name, str) or len(name) > 80 or started.utcoffset() is None:
+                raise ValueError
+            if previous is not None and started <= previous:
+                raise ValueError
+            previous = started
+        except (KeyError, TypeError, ValueError):
+            return jsonify(error="Invalid operator session."), 400
+    if not transitions:
+        return jsonify(podium=[])
+    try:
+        podium = read_logger(PODIUM_SQL, device=IDENT_DEVICE, shifts=json.dumps(transitions))
+    except Exception as error:
+        app.logger.warning("Operator podium query failed (%s)", type(error).__name__)
+        return jsonify(error="Could not update operator standings."), 503
+    return jsonify(podium=podium)
 
 
 @app.get("/api/history")

@@ -24,9 +24,20 @@
     <div class="intro">
       <div><h1>{{ label }}</h1><p id="report-date">UK production day</p></div>
       <div class="settings">
-        <label>Daily {{ unit }} target<input id="target" type="number" min="1" max="9999999" inputmode="numeric" placeholder="Enter target"></label>
+        <label>Daily {{ unit }} target<input id="target" type="number" min="1" max="9999999" inputmode="numeric"{% if machine == "ident-1" %} readonly placeholder="Not set"{% else %} placeholder="Enter target"{% endif %}></label>
         <label>Shift starts<input id="shift-start" type="time"></label>
         <label>Shift ends<input id="shift-end" type="time"></label>
+        {% if machine == "ident-1" %}
+        <details class="target-admin" id="target-admin">
+          <summary>Change daily target</summary>
+          <form id="target-form">
+            <label>New daily roll target<input id="new-target" type="number" min="1" max="9999999" inputmode="numeric" placeholder="Leave blank to clear"></label>
+            <label>Admin password<input id="target-password" type="password" autocomplete="off" required></label>
+            <button id="target-save" type="submit">Save target</button>
+            <p id="target-message" class="muted" role="status"></p>
+          </form>
+        </details>
+        {% endif %}
       </div>
     </div>
     <section class="overview" aria-label="Current machine state and production">
@@ -64,6 +75,17 @@
         <div><h2>Best previous day</h2><p id="record">—</p><small id="record-detail">Last six days</small></div>
       </article>
     </section>
+    {% if machine == "ident-1" %}
+    <section class="panel podium-panel" aria-labelledby="podium-title">
+      <div class="section-header"><div><h2 id="podium-title">Top Dog</h2><p>Today’s estimated rolls by operator, using sessions started on this display.</p></div></div>
+      <ol class="podium" id="podium" aria-label="Operator standings">
+        <li><span aria-hidden="true">🥇</span><div><strong>Gold</strong><p id="podium-1">—</p></div></li>
+        <li><span aria-hidden="true">🥈</span><div><strong>Silver</strong><p id="podium-2">—</p></div></li>
+        <li><span aria-hidden="true">🥉</span><div><strong>Bronze</strong><p id="podium-3">—</p></div></li>
+      </ol>
+      <p class="table-note" id="podium-note" role="status">Start an operator session in the production log.</p>
+    </section>
+    {% endif %}
     <section class="panel history-search" aria-labelledby="history-search-title">
       <div class="section-header">
         <div><h2 id="history-search-title">Search production history</h2><p>Filter by run completion time in UK time. Leave both times blank for the full day.</p></div>
@@ -86,7 +108,9 @@
         </div>
       </div>
     </section>
+    {% if machine == "advanced" %}
     <section class="panel"><div class="section-header"><div><h2>Machine signals</h2><p>Monitoring only — unconfigured signals are not safety indications.</p></div></div><div class="table-wrap"><table><thead><tr><th>Signal</th><th>Reading / status</th></tr></thead><tbody><tr><td>Movement</td><td id="signal-moving">Waiting for data</td></tr><tr><td>DI3 pulses today</td><td id="signal-di3">Waiting for data</td></tr><tr><td>DI4 total pulses</td><td id="signal-di4">Waiting for data</td></tr><tr><td>DI4 completed stops</td><td id="signal-complete">Waiting for data</td></tr><tr><td>DI4 interrupted stops</td><td id="signal-interrupted">Waiting for data</td></tr><tr><td>ESP32 reboots today</td><td id="signal-reboots">Waiting for data</td></tr><tr><td>Emergency stop</td><td>⚪ Unconfigured</td></tr><tr><td>Machine fault</td><td>⚪ Unconfigured</td></tr><tr><td>Material running out</td><td>⚪ Unconfigured</td></tr><tr><td>Finished roll sensor</td><td>⚪ Unconfigured</td></tr><tr><td>Reject sensor</td><td>⚪ Unconfigured</td></tr><tr><td>Pneumatic pressure</td><td>⚪ Unconfigured</td></tr></tbody></table></div></section>
+    {% endif %}
     <section class="panel production-log" aria-labelledby="production-log-title">
       <div class="section-header"><div><h2 id="production-log-title">Production log</h2><p id="settings-note">Entries and target settings are saved on this display.</p></div></div>
       <div class="log-fields">
@@ -95,12 +119,20 @@
         <label>Failed rolls<input id="failed-rolls" type="number" min="0" max="9999999" inputmode="numeric" placeholder="0"></label>
         <label>Master-roll changes<input id="master-roll-changes" type="number" min="0" max="9999999" inputmode="numeric" placeholder="0"></label>
       </div>
+      {% if machine == "ident-1" %}
+      <div class="operator-actions">
+        <button id="operator-start" type="button">Start operator</button>
+        <button id="operator-stop" type="button">End session</button>
+        <p id="operator-status" class="muted" role="status"></p>
+      </div>
+      {% endif %}
     </section>
     <section class="panel chart-panel">
       <div class="section-header"><div><h2>Hourly production</h2><p>{{ "Rolls and cycles" if rolls_per_cycle else "Cycles" }} by completion hour · UK time</p></div><p id="hourly-scale"></p></div>
       <div class="chart" id="hourly" aria-label="Hourly {{ unit }} counts"></div>
     </section>
     <div class="details">
+      {% if machine == "advanced" %}
       <section class="panel">
         <div class="section-header"><div><h2>Recent {{ unit }} times</h2><p>{{ "Roll time is cycle time divided by " ~ rolls_per_cycle if rolls_per_cycle else "Elapsed time from recorded start to stop" }}</p></div></div>
         <div class="table-wrap"><table>
@@ -108,14 +140,17 @@
           <tbody id="runs"><tr><td colspan="3">Waiting for logger data</td></tr></tbody>
         </table></div>
       </section>
+      {% endif %}
       <section class="panel">
         <div class="section-header"><div><h2>Daily machine activity</h2><p>Last seven UK production days</p></div></div>
         <div class="table-wrap"><table>
-          <thead><tr><th scope="col">Date</th><th scope="col">{{ units|capitalize }}</th><th scope="col">DI3 pulses</th><th scope="col">DI4 complete</th><th scope="col">DI4 interrupted</th><th scope="col">Reboots</th></tr></thead>
-          <tbody id="history"><tr><td colspan="6">Waiting for logger data</td></tr></tbody>
+          <thead><tr><th scope="col">Date</th><th scope="col">{{ units|capitalize }}</th>{% if machine == "advanced" %}<th scope="col">DI3 pulses</th><th scope="col">DI4 complete</th><th scope="col">DI4 interrupted</th><th scope="col">Reboots</th>{% endif %}</tr></thead>
+          <tbody id="history"><tr><td colspan="{{ 6 if machine == 'advanced' else 2 }}">Waiting for logger data</td></tr></tbody>
         </table></div>
+        {% if machine == "advanced" %}
         <p class="table-note">DI4 is interrupted when a new run starts before coast-down ends.</p>
         <p class="table-note" id="downtime">Time between completed runs today · —</p>
+        {% endif %}
       </section>
     </div>
     <footer><span>{{ "Roll output is estimated from completed machine runs." if rolls_per_cycle else "Production is counted in completed cycles." }} Failed rolls are logged separately.</span><span id="refresh-note">Dashboard refreshes every 3 seconds.</span></footer>

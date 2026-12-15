@@ -34,7 +34,7 @@ h1, h2, p, dl, dd { margin: 0; }
 .machine-nav { display: flex; flex-wrap: wrap; gap: 5px; }
 .machine-nav a { color: var(--muted); text-decoration: none; padding: 6px 10px; border-radius: 6px; white-space: nowrap; }
 .machine-nav a:hover, .machine-nav a[aria-current="page"] { background: #26343e; color: var(--text); }
-.identity img { display: block; width: clamp(100px, 14vw, 138px); height: auto; }
+.identity img { display: block; width: clamp(100px, 14vw, 138px); height: auto; filter: url("/assets/jtape-logo-filter.svg#remove-backdrop"); }
 .identity span, .intro p, .muted, .section-header p, footer { color: var(--muted); font-size: .88rem; }
 .connection { gap: 8px; color: var(--tone); font-size: .86rem; }
 [data-tone] { --tone: var(--muted); }

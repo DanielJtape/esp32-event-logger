@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <filter id="remove-backdrop" color-interpolation-filters="sRGB">
+    <!-- The supplied WebP has a grey backdrop, saturated red and near-white lettering. -->
+    <feColorMatrix in="SourceGraphic" type="matrix" values="
+      0 0 0 0 0
+      0 0 0 0 0
+      0 0 0 0 0
+      1.25 -1.25 0 0 -0.05" result="red-artwork"/>
+    <feColorMatrix in="SourceGraphic" type="matrix" values="
+      0 0 0 0 0
+      0 0 0 0 0
+      0 0 0 0 0
+      0 51 0 0 -50" result="white-artwork"/>
+    <feMerge result="artwork-mask">
+      <feMergeNode in="red-artwork"/>
+      <feMergeNode in="white-artwork"/>
+    </feMerge>
+    <feComposite in="SourceGraphic" in2="artwork-mask" operator="in"/>
+  </filter>
+</svg>

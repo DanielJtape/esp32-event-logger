@@ -5,16 +5,16 @@
       0 0 0 0 0
       0 0 0 0 0
       0 0 0 0 0
-      1.25 -1.25 0 0 -0.05" result="red-artwork"/>
+      1.25 -1.25 0 0 -0.05" result="red-mask"/>
+    <feComposite in="SourceGraphic" in2="red-mask" operator="in" result="red-artwork"/>
     <feColorMatrix in="SourceGraphic" type="matrix" values="
       0 0 0 0 0
       0 0 0 0 0
       0 0 0 0 0
-      0 51 0 0 -50" result="white-artwork"/>
-    <feMerge result="artwork-mask">
+      0 51 0 0 -50" result="black-lettering"/>
+    <feMerge>
       <feMergeNode in="red-artwork"/>
-      <feMergeNode in="white-artwork"/>
+      <feMergeNode in="black-lettering"/>
     </feMerge>
-    <feComposite in="SourceGraphic" in2="artwork-mask" operator="in"/>
   </filter>
 </svg>

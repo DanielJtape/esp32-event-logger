@@ -23,6 +23,36 @@ WITH clock AS (
 ), by_hour AS (
   SELECT extract(hour FROM stopped_local)::integer AS hour, count(*) AS cycles
   FROM today GROUP BY 1
+), report_days AS (
+  SELECT c.day - days_ago AS day, days_ago,
+         (c.day - days_ago)::timestamp AT TIME ZONE 'Europe/London' AS begins,
+         (c.day - days_ago + 1)::timestamp AT TIME ZONE 'Europe/London' AS ends
+  FROM clock c CROSS JOIN generate_series(0, 6) AS dates(days_ago)
+), runtime_events AS (
+  SELECT e.id, e.event_time, e.event
+  FROM events e CROSS JOIN clock c
+  WHERE e.device = c.device AND e.source = 'machine'
+    AND e.event_time >= (c.day - 6)::timestamp AT TIME ZONE 'Europe/London'
+    AND e.event_time <= c.utc_now
+  UNION ALL
+  (SELECT e.id, e.event_time, e.event
+   FROM events e CROSS JOIN clock c
+   WHERE e.device = c.device AND e.source = 'machine'
+     AND e.event_time < (c.day - 6)::timestamp AT TIME ZONE 'Europe/London'
+   ORDER BY e.event_time DESC, e.id DESC LIMIT 1)
+), run_intervals AS (
+  SELECT event, event_time AS started,
+         lead(event) OVER sequence AS next_event,
+         lead(event_time) OVER sequence AS stopped
+  FROM runtime_events
+  WINDOW sequence AS (ORDER BY event_time, id)
+), daily_runtime AS (
+  SELECT days.day,
+         sum(extract(epoch FROM least(r.stopped, days.ends) - greatest(r.started, days.begins)))::bigint AS run_seconds
+  FROM report_days days
+  JOIN run_intervals r ON r.started < days.ends AND r.stopped > days.begins
+  WHERE r.event = 'STARTING' AND r.next_event = 'STOPPING'
+  GROUP BY days.day
 )
 SELECT jsonb_build_object(
   'device', c.device, 'day', c.day, 'as_of', c.utc_now,
@@ -49,15 +79,17 @@ SELECT jsonb_build_object(
   ),
   'history', (
     SELECT jsonb_agg(
-      jsonb_build_object('day', c.day - dates.days_ago, 'cycles', coalesce(b.cycles, 0),
-        'recorded', d.day IS NOT NULL OR b.day IS NOT NULL,
+      jsonb_build_object('day', dates.day, 'cycles', coalesce(b.cycles, 0),
+        'recorded', d.day IS NOT NULL OR b.day IS NOT NULL OR runtime.day IS NOT NULL,
+        'run_seconds', coalesce(runtime.run_seconds, 0),
         'starts', d.starts, 'di3', d.counter_pulses,
         'di4_complete', d.di4_complete, 'di4_interrupted', d.di4_interrupted,
         'reboots', d.reboots) ORDER BY dates.days_ago
     )
-    FROM generate_series(0, 6) AS dates(days_ago)
-    LEFT JOIN by_day b ON b.day = c.day - dates.days_ago
-    LEFT JOIN daily_summary d ON d.day = c.day - dates.days_ago AND d.device = c.device
+    FROM report_days dates
+    LEFT JOIN by_day b ON b.day = dates.day
+    LEFT JOIN daily_runtime runtime ON runtime.day = dates.day
+    LEFT JOIN daily_summary d ON d.day = dates.day AND d.device = c.device
   )
 ) AS dashboard
 FROM clock c CROSS JOIN today_totals t

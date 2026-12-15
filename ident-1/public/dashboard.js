@@ -37,6 +37,13 @@ function display(value, suffix = "") {
   return value == null ? "—" : format.format(value) + suffix;
 }
 
+function displayRunTime(seconds) {
+  if (seconds == null) return "—";
+  if (seconds > 0 && seconds < 60) return "< 1 min";
+  const minutes = Math.floor(seconds / 60);
+  return Math.floor(minutes / 60) + " h " + minutes % 60 + " min";
+}
+
 function pollTime(stamp) {
   return stamp ? time.format(new Date(stamp)) : "—";
 }
@@ -153,8 +160,8 @@ function showTables(data) {
     day.recorded ? display(day.cycles * unitsPerCycle) : "—",
     ...(machine === "advanced" ? [
       display(day.di3), display(day.di4_complete), display(day.di4_interrupted), display(day.reboots),
-    ] : []),
-  ]), machine === "advanced" ? 6 : 2, "No days recorded");
+    ] : [day.recorded ? displayRunTime(day.run_seconds) : "—"]),
+  ]), machine === "advanced" ? 6 : 3, "No days recorded");
 }
 
 function render(data) {
